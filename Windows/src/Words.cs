@@ -11,6 +11,9 @@ namespace FrameCutDesktop
         {
             if (!english) return value;
             switch (value) {
+                case "区域录屏": return "Record video";
+                case "录制动图": return "Record GIF";
+                case "停止录制": return "Stop recording";
                 case "原区域重截": return "Recapture last area";
                 case "收藏": return "Favorite / add";
                 case "剪贴板贴图": return "Pin clipboard image";

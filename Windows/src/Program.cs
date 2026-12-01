@@ -26,6 +26,32 @@ namespace FrameCutDesktop
             if (Startup.HandleConfiguration(args)) return;
             string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"FrameCut");
             string pictures = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),"FrameCut");
+            if(args.Length>=1 && (args[0]=="--gif-export" || args[0]=="--open-favorite")){
+                Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                try{
+                    using(var user=System.Security.Principal.WindowsIdentity.GetCurrent())
+                        if(new System.Security.Principal.WindowsPrincipal(user).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
+                            throw new InvalidOperationException("Open this tool from FrameCut using standard user rights.");
+                    var storage=new ShotStorage(root,pictures);Words.Use(storage.Language);Favorite chosen=null;
+                    if(args.Length==2){
+                        int key;if(!int.TryParse(args[1],out key))return;
+                        chosen=storage.Favorites.List().FirstOrDefault(f=>f.SelectionKey==key);
+                        if(chosen==null)throw new FileNotFoundException(Words.Pick("找不到此收藏。","Favorite not found."));
+                    }
+                    if(args[0]=="--open-favorite"){
+                        if(chosen==null)return;
+                        if(chosen.Kind==FavoriteKind.File)ShellTargets.AskWindows(chosen.Value,IntPtr.Zero);
+                        else if(chosen.Kind==FavoriteKind.Folder)ShellTargets.DefaultTarget(chosen).Open();
+                    }else{
+                        string path;
+                        if(chosen==null){using(var pick=new OpenFileDialog{Filter="Video|*.mp4;*.mkv;*.mov;*.avi;*.wmv|All files|*.*"}){
+                            if(pick.ShowDialog()!=DialogResult.OK)return;path=pick.FileName;}}
+                        else path=chosen.Value;
+                        using(var dialog=new GifClipWindow(storage,path))dialog.ShowDialog();
+                    }
+                }catch(Exception e){MessageBox.Show(e.Message,"FrameCut");}
+                return;
+            }
             if(args.Length==2 && args[0]=="--shelf"){
                 int parent;
                 if(!int.TryParse(args[1],out parent))return;
@@ -73,6 +99,10 @@ namespace FrameCutDesktop
         private CaptureOverlay editor;
         private SettingsWindow settings;
         private bool exiting, pinsHidden;
+        private RegionRecording recording;
+        private RecordingHud hud;
+        private readonly ToolStripMenuItem stopItem;
+        private readonly Icon recordingIcon;
         private readonly ShelfClient shelf = new ShelfClient();
         private Rectangle lastBounds;
         private string lastMonitor;
@@ -84,19 +114,33 @@ namespace FrameCutDesktop
             this.storage = storage;
             appIcon = FrameCutIcon.Load(32);
 
-            home = new HomeWindow(storage, appIcon, CaptureNow, ShowSettings, ()=>Shelf(ShelfCommand.Reveal,true), key=>Shelf(ShelfCommand.SelectFavorite,true,key), PinFromHistory, RefreshShelf);
+            home = new HomeWindow(storage, appIcon, CaptureNow, ShowSettings, ()=>Shelf(ShelfCommand.Reveal,true), SelectFavorite, PinFromHistory, RefreshShelf);
+            home.RecordRequested+=gif=>SelectRecording(gif);
+            using(var bitmap=appIcon.ToBitmap()){
+                using(var g=Graphics.FromImage(bitmap)){
+                    int diameter=bitmap.Width/2;
+                    g.FillEllipse(Brushes.White,bitmap.Width-diameter-2,bitmap.Height-diameter-2,diameter+2,diameter+2);
+                    g.FillEllipse(Brushes.Firebrick,bitmap.Width-diameter,bitmap.Height-diameter,diameter,diameter);
+                }
+                IntPtr handle=bitmap.GetHicon();
+                try{using(var icon=Icon.FromHandle(handle))recordingIcon=(Icon)icon.Clone();}finally{Native.DestroyIcon(handle);}
+            }
             hotkey = new ShortcutWindow(storage.Shortcuts, CanRun, Run, ShowHistory);
             hotkey.HistoryPin += PinRequested;
             trayMenu = new ContextMenuStrip();
             captureItem = trayMenu.Items.Add("", null, delegate { CaptureNow(); }) as ToolStripMenuItem;
+            trayMenu.Items.Add(Words.Pick("区域录屏…","Record video…"),null,delegate{SelectRecording(false);});
+            trayMenu.Items.Add(Words.Pick("录制 GIF…","Record GIF…"),null,delegate{SelectRecording(true);});
+            stopItem=trayMenu.Items.Add(Words.Pick("停止录制","Stop recording"),null,delegate{StopRecording();}) as ToolStripMenuItem;
+            stopItem.Visible=false;
             trayMenu.Items.Add(Words.Pick("截图历史", "History"), null, delegate { ShowHistory(); });
-            trayMenu.Items.Add(Words.Pick("收藏夹 / 中转站","Favorites / shelf"),null,delegate{Shelf(ShelfCommand.Reveal,true);});
+            trayMenu.Items.Add(Words.Pick("收藏夹 / 中转站","Favorites / shelf"),null,delegate{Shelf(ShelfCommand.Reveal,true);}).Tag="shelf";
             trayMenu.Items.Add(Words.Pick("原区域再截一次","Recapture last area"),null,delegate{RepeatCapture();});
             trayMenu.Items.Add(Words.Pick("剪贴板图片贴屏","Pin clipboard image"),null,delegate{ClipboardPin();});
             trayMenu.Items.Add(Words.Pick("隐藏 / 恢复全部贴图","Hide / restore all pins"),null,delegate{TogglePins();});
             trayMenu.Items.Add(Words.Pick("恢复贴图鼠标交互","Restore pin interaction"),null,delegate{foreach(var pin in pins)pin.SetPassThrough(false);});
             trayMenu.Items.Add(new ToolStripSeparator());
-            trayMenu.Items.Add(Words.Pick("找回侧边按钮","Locate edge handle"),null,delegate{LocateBubble();});
+            trayMenu.Items.Add(Words.Pick("找回侧边按钮","Locate edge handle"),null,delegate{LocateBubble();}).Tag="shelf";
             closeSelectedItem = trayMenu.Items.Add(Words.Pick("取消选中贴图", "Close selected pins"), null, delegate { CloseSelectedPins(); }) as ToolStripMenuItem;
             closeAllItem = trayMenu.Items.Add(Words.Pick("一键取消全部贴图", "Close all pins"), null, delegate { CloseAllPins(); }) as ToolStripMenuItem;
             trayMenu.Items.Add(new ToolStripSeparator());
@@ -105,8 +149,11 @@ namespace FrameCutDesktop
             tray = new NotifyIcon { Icon = appIcon, Text = Words.Pick("一帧截图", "FrameCut"), ContextMenuStrip = trayMenu, Visible = true };
             tray.DoubleClick += delegate { ShowHistory(); };
             RefreshTray();
+            trayMenu.Opening+=delegate{
+                foreach(ToolStripItem item in trayMenu.Items)if(object.Equals(item.Tag,"shelf"))item.Visible=storage.ShelfEnabled;
+            };
             shelf.Failed+=()=>Inform("FrameCut",Words.Pick("中转站启动失败，可从主窗口的收藏夹重试。","Shelf startup failed. Open Favorites to retry."),ToolTipIcon.Warning);
-            if (storage.ShowBubble) Shelf(ShelfCommand.Sync,true);
+            if (storage.ShelfEnabled && storage.ShowBubble) Shelf(ShelfCommand.Sync,true);
             ReadLastCapture();
             if (!trayOnly) ShowHistory();
         }
@@ -129,11 +176,14 @@ namespace FrameCutDesktop
 
         private bool CanRun(Command action)
         {
-            if (exiting || settings != null) return false;
+            if (exiting) return false;
+            if(recording!=null)return action==Command.StopRecording || action==(recording.Gif?Command.RecordGif:Command.RecordVideo);
+            if(settings!=null)return false;
             if (editor != null) return Native.IsForeground(editor) && editor.CanRun(action);
-            if (action==Command.Collect) return true;
+            if (action==Command.Collect) return storage.ShelfEnabled || home.CanFavoriteHere;
             if (home.Viewing) return home.CanRun(action);
             switch (action) {
+                case Command.RecordVideo: case Command.RecordGif: return true;
                 case Command.RepeatCapture: return true;
                 case Command.PinClipboard: return true;
                 case Command.TogglePins: return pins.Count!=0;
@@ -146,8 +196,14 @@ namespace FrameCutDesktop
 
         private void Run(Command action)
         {
+            if(recording!=null){
+                if(action==Command.StopRecording || action==(recording.Gif?Command.RecordGif:Command.RecordVideo))StopRecording();
+                return;
+            }
             if (editor != null) { editor.Run(action); return; }
             switch (action) {
+                case Command.RecordVideo: SelectRecording(false);break;
+                case Command.RecordGif: SelectRecording(true);break;
                 case Command.Collect: if(!home.FavoriteSelection())Shelf(ShelfCommand.Collect,true);break;
                 case Command.PinClipboard: ClipboardPin();break;
                 case Command.TogglePins: TogglePins();break;
@@ -163,6 +219,7 @@ namespace FrameCutDesktop
         {
             if (exiting) return;
             if (editor != null) { editor.Activate(); return; }
+            if(recording!=null){if(hud!=null && hud.Visible)hud.Activate();return;}
             if (!home.Visible) home.Show();
             if (home.WindowState == FormWindowState.Minimized) home.WindowState = FormWindowState.Normal;
             home.Activate();
@@ -170,7 +227,7 @@ namespace FrameCutDesktop
 
         private void ShowSettings()
         {
-            if (exiting || editor != null) return;
+            if (exiting || editor != null || recording!=null) return;
             if (settings != null) { settings.Activate(); return; }
             ShowHistory();
             using (var dialog = new SettingsWindow(storage, ApplySettings, appIcon, hotkey)) {
@@ -180,11 +237,12 @@ namespace FrameCutDesktop
             }
         }
 
-        private string ApplySettings(ShortcutMap requested, int limit, string folder, string language, bool smart, bool circles, bool bubble)
+        private string ApplySettings(ShortcutMap requested, int limit, string folder, string language, bool smart, bool circles, bool bubble, RecordingSettings recording,Size shelfSize,bool shelfEnabled,bool shelfTuck,bool shelfTargets)
         {
             try {
-                storage.SaveSettings(requested, limit, folder, language, smart, circles, storage.Palette, bubble:bubble);
-                Shelf(ShelfCommand.Sync,bubble);
+                storage.SaveSettings(requested, limit, folder, language, smart, circles, storage.Palette, bubble:bubble,recording:recording,shelfSize:shelfSize,shelfEnabled:shelfEnabled,shelfTuck:shelfTuck,shelfTargets:shelfTargets);
+                if(shelfEnabled)Shelf(ShelfCommand.Sync,bubble);else shelf.Disable();
+                home.UpdateShelfEntry();
                 hotkey.Apply(storage.Shortcuts);
                 home.Reload();
                 RefreshTray();
@@ -195,8 +253,14 @@ namespace FrameCutDesktop
             }
         }
 
-        private void CaptureNow()
+        private void CaptureNow(){ChooseArea(null);}
+        private void SelectRecording(bool gif){
+            if(recording!=null){if(recording.Gif==gif)StopRecording();return;}
+            ChooseArea(gif?CaptureAction.RecordGif:CaptureAction.RecordVideo);
+        }
+        private void ChooseArea(CaptureAction? mode)
         {
+            if(recording!=null)return;
             if (exiting || settings != null) return;
             if (editor != null) { editor.Activate(); return; }
             Point cursor = Cursor.Position;
@@ -209,10 +273,17 @@ namespace FrameCutDesktop
                 shelf.Send(ShelfCommand.HideForCapture);
                 Native.DwmFlush();
                 frame = Native.GrabScreen(screen);
-                var overlay = new CaptureOverlay(frame, screen, storage);
+                var overlay = new CaptureOverlay(frame, screen, storage,mode);
                 frame = null;
                 editor = overlay;
-                overlay.FormClosed += delegate { try { CompleteCapture(overlay.Result); } finally { Shelf(ShelfCommand.Restore); } };
+                overlay.FormClosed += delegate {
+                    var result=overlay.Result;
+                    if(!exiting && result!=null && (result.Action==CaptureAction.RecordVideo || result.Action==CaptureAction.RecordGif)){
+                        editor=null;StartRecording(result.Bounds,result.Action==CaptureAction.RecordGif);
+                    }else if(result==null || result.Image!=null){
+                        try { CompleteCapture(result); } finally { Shelf(ShelfCommand.Restore); }
+                    }
+                };
                 overlay.Show();
             } catch (Exception error) {
                 if (frame != null) frame.Dispose();
@@ -222,6 +293,40 @@ namespace FrameCutDesktop
                 if (reopen) ShowHistory();
                 Inform(Words.Pick("截图失败", "Capture failed"), error.Message, ToolTipIcon.Warning);
             }
+        }
+
+        private void StartRecording(Rectangle area,bool gif){
+            try{
+                var handle=home.Handle; // completion must have a UI dispatcher even at tray-only sign-in
+                RegionRecording session=null;
+                session=new RegionRecording(storage,area,gif,delegate{
+                    try{home.BeginInvoke((Action)(()=>FinishRecording(session)));}catch(InvalidOperationException){}
+                });
+                recording=session;hud=new RecordingHud(session,area,StopRecording);
+                stopItem.Visible=true;tray.Icon=recordingIcon;tray.Text=Words.Pick("一帧截图 · 正在录制","FrameCut · Recording");
+                hud.Begin();session.Start();
+            }catch(Exception e){
+                if(recording!=null){recording.Dispose();recording=null;}ResetRecordingUi();
+                Inform("FrameCut",e.Message,ToolTipIcon.Warning);
+            }
+        }
+        private void StopRecording(){
+            if(recording==null)return;recording.Stop();if(hud!=null)hud.Stopping();
+        }
+        private void ResetRecordingUi(){
+            if(hud!=null){hud.End();hud=null;}
+            stopItem.Visible=false;tray.Icon=appIcon;tray.Text=Words.Pick("一帧截图","FrameCut");
+            RestorePins();Shelf(ShelfCommand.Restore);
+        }
+        private void FinishRecording(RegionRecording session){
+            if(session!=recording)return;
+            recording=null;session.Dispose();ResetRecordingUi();
+            if(exiting)return;
+            RefreshShelf();home.Reload();
+            string message=session.Output??"";
+            if(session.Error!=null)message+=Environment.NewLine+session.Error.Message;
+            Inform(session.Error==null?(session.Favorited?Words.Pick("录制已保存并收藏","Recording saved to Favorites"):Words.Pick("录制已保存","Recording saved")):Words.Pick("录制提示","Recording notice"),
+                message,session.Error==null?ToolTipIcon.Info:ToolTipIcon.Warning);
         }
 
         private void CompleteCapture(CaptureResult result)
@@ -288,13 +393,19 @@ namespace FrameCutDesktop
             }
         }
 
+        private void SelectFavorite(int key){
+            if(storage.ShelfEnabled)Shelf(ShelfCommand.SelectFavorite,true,key);
+            else try{UserFiles.StartOpenWith(key);}catch(Exception e){Inform("FrameCut",e.Message,ToolTipIcon.Warning);}
+        }
         private void Shelf(ShelfCommand cmd,bool launch=false,int arg=0)
         {
-            if(editor!=null && (cmd==ShelfCommand.Reveal || cmd==ShelfCommand.Favorites || cmd==ShelfCommand.Locate ||
+            if(!storage.ShelfEnabled)return;
+            if((editor!=null || recording!=null) && (cmd==ShelfCommand.Reveal || cmd==ShelfCommand.Favorites || cmd==ShelfCommand.Locate ||
                 cmd==ShelfCommand.SelectFavorite || cmd==ShelfCommand.Collect))return;
             try{shelf.Send(cmd,launch,arg);}catch(Exception e){Inform(Words.Pick("中转站","Shelf"),e.Message,ToolTipIcon.Warning);}
         }
         private void LocateBubble(){
+            if(!storage.ShelfEnabled)return;
             try{
                 if(!storage.ShowBubble)storage.SaveSettings(storage.Shortcuts,storage.Limit,storage.Pictures,storage.Language,
                     storage.DetectWindows,storage.SmoothCircles,storage.Palette,bubble:true);
@@ -323,7 +434,7 @@ namespace FrameCutDesktop
             }}catch(IOException){}catch(UnauthorizedAccessException){}
         }
         private void RepeatCapture(){
-            if(settings!=null || editor!=null)return;
+            if(settings!=null || editor!=null || recording!=null)return;
             Screen display=Screen.AllScreens.FirstOrDefault(d=>d.DeviceName==lastMonitor && d.Bounds==lastScreen);
             if(display==null || !display.Bounds.Contains(lastBounds)){
                 Inform("FrameCut",Words.Pick("请先在当前屏幕框选并完成一次截图。","Finish a capture on this display first."),ToolTipIcon.Info);return;
@@ -401,6 +512,7 @@ namespace FrameCutDesktop
         protected override void ExitThreadCore()
         {
             exiting = true;
+            if(recording!=null){var session=recording;session.Stop();session.Wait();FinishRecording(session);}
             if (editor != null) editor.Close();
             if (settings != null) settings.Close();
             CloseAllPins();
@@ -418,7 +530,7 @@ namespace FrameCutDesktop
                 tray.Dispose();
                 trayMenu.Dispose();
                 home.Dispose();
-                appIcon.Dispose();
+                recordingIcon.Dispose();appIcon.Dispose();
             }
             base.Dispose(disposing);
         }

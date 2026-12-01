@@ -36,6 +36,11 @@ namespace FrameCutDesktop
         private readonly string settingsFile;
         internal readonly string HistoryFolder;
         internal readonly Favorites Favorites;
+        internal RecordingSettings Recording {get;private set;}
+        internal Size ShelfSize {get;private set;}
+        internal bool ShelfEnabled {get;private set;}
+        internal bool ShelfTuck {get;private set;}
+        internal bool ShelfTargets {get;private set;}
         internal bool ShowBubble { get; private set; }
         internal string DataFolder { get { return root; } }
         internal int Limit { get; private set; }
@@ -45,7 +50,8 @@ namespace FrameCutDesktop
         {
             this.root = root;
             Favorites = new Favorites(root);
-            ShowBubble = true;
+            Recording=new RecordingSettings(pictures);ShelfSize=ShelfSizing.Default;
+            ShelfEnabled=ShelfTuck=ShelfTargets=ShowBubble=true;
             DefaultPictures = Pictures = pictures;
             Language = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? "zh" : "en";
             DetectWindows = true;
@@ -82,12 +88,18 @@ namespace FrameCutDesktop
                         continue;
                     }
                     switch (fields[0]) {
+                        case "videoFolder": if(Path.IsPathRooted(fields[1]))Recording.VideoFolder=fields[1];continue;
+                        case "gifFolder": if(Path.IsPathRooted(fields[1]))Recording.GifFolder=fields[1];continue;
                         case "pictures":
                             if (Path.IsPathRooted(fields[1])) Pictures = fields[1];
                             continue;
                         case "language":
                             if (fields[1] == "en" || fields[1] == "zh") Language = fields[1];
                             continue;
+                        case "shelfEnabled": ShelfEnabled=fields[1]=="1";continue;
+                        case "shelfTuck": ShelfTuck=fields[1]=="1";continue;
+                        case "shelfTargets": ShelfTargets=fields[1]=="1";continue;
+                        case "mediaFavorite": Recording.AutoFavorite=fields[1]=="1";continue;
                         case "bubble": ShowBubble = fields[1]=="1"; continue;
                         case "smart": DetectWindows = fields[1] == "1"; continue;
                         case "circles": SmoothCircles = fields[1] == "1"; continue;
@@ -102,6 +114,10 @@ namespace FrameCutDesktop
                     }
                     int value;
                     if (!Int32.TryParse(fields[1], out value)) continue;
+                    if(fields[0]=="videoMinutes")Recording.VideoMinutes=Theme.Clamp(value,0,RecordingSettings.MaximumMinutes);
+                    if(fields[0]=="gifMinutes")Recording.GifMinutes=Theme.Clamp(value,0,RecordingSettings.MaximumMinutes);
+                    if(fields[0]=="shelfWidth")ShelfSize=ShelfSizing.Clamp(new Size(value,ShelfSize.Height));
+                    if(fields[0]=="shelfHeight")ShelfSize=ShelfSizing.Clamp(new Size(ShelfSize.Width,value));
                     if (fields[0] == "paletteMask" && value >= 0 && value <= 65535) savedMask = value;
                     if (fields[0] == "brushWidth") BrushWidth = Theme.Clamp(value,1,64);
                     if (fields[0] == "mosaicWidth") MosaicWidth = Theme.Clamp(value,4,96);
@@ -132,12 +148,18 @@ namespace FrameCutDesktop
             SaveSettings(Shortcuts, Limit, Pictures, Language, DetectWindows, SmoothCircles, Palette, PaletteMask, brush, mosaic);
         }
 
-        internal void SaveSettings(ShortcutMap shortcuts, int limit, string folder, string language, bool smart, bool circles, int[] palette, int? occupied = null, int? brush = null, int? mosaic = null, bool? bubble = null)
+        internal void SaveSettings(ShortcutMap shortcuts, int limit, string folder, string language, bool smart, bool circles, int[] palette, int? occupied = null, int? brush = null, int? mosaic = null, bool? bubble = null, RecordingSettings recording = null, Size? shelfSize = null,bool? shelfEnabled=null,bool? shelfTuck=null,bool? shelfTargets=null)
         {
             using (UserFiles.Enter()) {
                 Directory.CreateDirectory(root);
                 string temp = settingsFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                var media=recording??Recording;
+                Size shelf=ShelfSizing.Clamp(shelfSize??ShelfSize);
                 var settings = new List<string> { "limit=" + limit, "pictures=" + folder, "language=" + language,
+                    "shelfEnabled="+((shelfEnabled??ShelfEnabled)?"1":"0"),"shelfTuck="+((shelfTuck??ShelfTuck)?"1":"0"),
+                    "shelfTargets="+((shelfTargets??ShelfTargets)?"1":"0"),"mediaFavorite="+(media.AutoFavorite?"1":"0"),
+                    "videoFolder="+media.VideoFolder,"gifFolder="+media.GifFolder,"videoMinutes="+media.VideoMinutes,
+                    "gifMinutes="+media.GifMinutes,"shelfWidth="+shelf.Width,"shelfHeight="+shelf.Height,
                     "bubble=" + ((bubble ?? ShowBubble) ? "1" : "0"), "smart=" + (smart ? "1" : "0"), "circles=" + (circles ? "1" : "0"),
                     "paletteMask=" + (occupied ?? PaletteMask), "brushWidth=" + (brush ?? BrushWidth),
                     "mosaicWidth=" + (mosaic ?? MosaicWidth), "palette=" + string.Join(",", palette.Select(c => (c & 0xffffff).ToString("X6"))) };
@@ -147,6 +169,8 @@ namespace FrameCutDesktop
                     if (File.Exists(settingsFile)) File.Replace(temp, settingsFile, null);
                     else File.Move(temp, settingsFile);
                 } finally { if (File.Exists(temp)) File.Delete(temp); }
+                ShelfEnabled=shelfEnabled??ShelfEnabled;ShelfTuck=shelfTuck??ShelfTuck;ShelfTargets=shelfTargets??ShelfTargets;
+                Recording=media.Copy();ShelfSize=shelf;
                 Shortcuts = shortcuts.Copy();
                 ShowBubble = bubble ?? ShowBubble;
                 Pictures = folder;

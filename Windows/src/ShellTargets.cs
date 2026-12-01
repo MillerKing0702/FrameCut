@@ -43,6 +43,11 @@ namespace FrameCutDesktop
         [DllImport("shell32.dll",CharSet=CharSet.Unicode)]
         private static extern int SHOpenWithDialog(IntPtr parent,ref OpenAsInfo info);
 
+        internal static void AskWindows(string path,IntPtr owner){
+            var info=new OpenAsInfo{Path=path,Flags=4};
+            int hr=SHOpenWithDialog(owner,ref info);
+            if(hr<0 && hr!=unchecked((int)0x800704c7))Marshal.ThrowExceptionForHR(hr);
+        }
         private static void Invoke(string path,IHandler app)
         {
             var iid=typeof(IShellItem).GUID;
@@ -108,9 +113,7 @@ namespace FrameCutDesktop
                 } finally {Marshal.ReleaseComObject(apps);}
             }
             result.Add(new OpenTarget(Words.Pick("其他应用…","Other apps…"),delegate {
-                var info=new OpenAsInfo {Path=value,Flags=4};
-                int hr=SHOpenWithDialog(owner.Handle,ref info);
-                if(hr<0 && hr!=unchecked((int)0x800704c7))Marshal.ThrowExceptionForHR(hr);
+                AskWindows(value,owner.Handle);
             }));
             return result;
         }

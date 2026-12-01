@@ -13,7 +13,9 @@ namespace FrameCutDesktop
         private ShortcutMap bindings;
         private bool recording;
 
-        internal SettingsWindow(ShotStorage storage, Func<ShortcutMap, int, string, string, bool, bool, bool, string> apply, Icon icon, ShortcutWindow keyboard)
+        internal delegate string ApplyPreferences(ShortcutMap map,int limit,string folder,string language,bool smart,bool circles,bool bubble,
+            RecordingSettings recording,Size shelf,bool shelfEnabled,bool shelfTuck,bool shelfTargets);
+        internal SettingsWindow(ShotStorage storage, ApplyPreferences apply, Icon icon, ShortcutWindow keyboard)
         {
             this.keyboard = keyboard;
             bindings = storage.Shortcuts.Copy();
@@ -38,6 +40,18 @@ namespace FrameCutDesktop
             var options = new FlowLayoutPanel { Dock = DockStyle.Top, FlowDirection = FlowDirection.TopDown,
                 WrapContents = false, AutoSize = true, Padding = new Padding(4) };
             general.Controls.Add(options);
+            var mediaTab = new TabPage(Words.Pick("录制","Recording")) {AutoScroll=true,Padding=new Padding(12)};
+            tabs.TabPages.Insert(1,mediaTab);
+            var mediaOptions=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,FlowDirection=FlowDirection.TopDown,WrapContents=false};
+            mediaTab.Controls.Add(mediaOptions);
+            var media=storage.Recording.Copy();
+            var autoFavorite=new CheckBox{AutoSize=true,Checked=media.AutoFavorite,Text=Words.Pick("完成后自动加入收藏夹","Add completed recordings to Favorites")};mediaOptions.Controls.Add(autoFavorite);
+            var videoPath=FolderRow(mediaOptions,Words.Pick("视频保存目录","Video folder"),media.VideoFolder);
+            var gifPath=FolderRow(mediaOptions,Words.Pick("GIF 保存目录","GIF folder"),media.GifFolder);
+            var videoLimit=NumberRow(mediaOptions,Words.Pick("录屏上限（分钟）","Video limit (minutes)"),0,RecordingSettings.MaximumMinutes,media.VideoMinutes);
+            var gifLimit=NumberRow(mediaOptions,Words.Pick("GIF 上限（分钟）","GIF limit (minutes)"),0,RecordingSettings.MaximumMinutes,media.GifMinutes);
+            AddLabel(mediaOptions,Words.Pick("0 表示不限时。录制文件按选区原始像素保存。","0 means no time limit. Files keep the selection size."));
+
             var folder = new TextBox { ReadOnly = true, Width = 330, Text = storage.Pictures };
             AddLabel(options, Words.Pick("截图保存位置", "Save screenshots to"));
             var pathRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true };
@@ -57,9 +71,25 @@ namespace FrameCutDesktop
             var startup = List(options, Words.Pick("登录 Windows 后启动", "Start at Windows sign-in"), new[] { Words.Pick("关闭", "Off"), Words.Pick("启动到托盘", "Start in the notification area"), Words.Pick("以管理员身份启动到托盘", "Start in the notification area as administrator") }, (int)initialMode);
             startup.Enabled = startupError == null;
             AddLabel(options, startupError ?? Words.Pick("管理员模式首次启用时授权一次，自动安装到 Program Files，以后登录直接进托盘。", "Approve once to install in Program Files and start in the tray at sign-in."));
+            var shelfTab=new TabPage(Words.Pick("中转站","Shelf")){AutoScroll=true,Padding=new Padding(12)};
+            tabs.TabPages.Insert(2,shelfTab);
+            var shelfOptions=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,FlowDirection=FlowDirection.TopDown,WrapContents=false};
+            shelfTab.Controls.Add(shelfOptions);
+            var master=new CheckBox{AutoSize=true,Checked=storage.ShelfEnabled,Text=Words.Pick("启用中转站","Enable transfer shelf")};shelfOptions.Controls.Add(master);
+            var features=new FlowLayoutPanel{AutoSize=true,FlowDirection=FlowDirection.TopDown,WrapContents=false};shelfOptions.Controls.Add(features);
+            features.Enabled=master.Checked;master.CheckedChanged+=delegate{features.Enabled=master.Checked;};
+            var tuck=new CheckBox{AutoSize=true,Checked=storage.ShelfTuck,Text=Words.Pick("空闲时收起侧边按钮","Tuck edge button when idle")};
+            var targets=new CheckBox{AutoSize=true,Checked=storage.ShelfTargets,Text=Words.Pick("显示打开方式栏（含拖出时的屏幕底栏）","Show Open with targets, including the drag strip")};
             var bubble = new CheckBox {AutoSize=true,Checked=storage.ShowBubble,Text=Words.Pick("显示中转站悬浮按钮","Show floating shelf button")};
-            options.Controls.Add(bubble);
-            AddLabel(options,Words.Pick("空闲时收在屏幕侧边，点开可收藏或拖出文件。","Docks at the edge when idle. Click to save or drag items."));
+            features.Controls.Add(bubble);features.Controls.Add(tuck);features.Controls.Add(targets);
+            tuck.Enabled=bubble.Checked;bubble.CheckedChanged+=delegate{tuck.Enabled=bubble.Checked;};
+            var shelfWidth=NumberRow(features,Words.Pick("中转站宽度（420–1200）","Shelf width (420–1200)"),ShelfSizing.Min.Width,ShelfSizing.Max.Width,storage.ShelfSize.Width);
+            var shelfHeight=NumberRow(features,Words.Pick("中转站高度（360–1000）","Shelf height (360–1000)"),ShelfSizing.Min.Height,ShelfSizing.Max.Height,storage.ShelfSize.Height);
+            AddLabel(features,Words.Pick("宽高使用逻辑像素，实际窗口会适应显示缩放和屏幕工作区。","Dimensions use logical pixels and fit the monitor's scaling and work area."));
+            features.Controls.Add(Theme.Button(Words.Pick("恢复默认大小","Reset shelf size"),delegate{
+                shelfWidth.Value=ShelfSizing.Default.Width;shelfHeight.Value=ShelfSizing.Default.Height;
+            }));
+            AddLabel(features,Words.Pick("空闲时收在屏幕侧边，点开可收藏或拖出文件。","Docks at the edge when idle. Click to save or drag items."));
             var smart = new CheckBox { AutoSize = true, Text = Words.Pick("悬停识别窗口和内容区", "Highlight windows and content areas on hover"), Checked = storage.DetectWindows };
             options.Controls.Add(smart);
             AddLabel(options, Words.Pick("按截图键后，单击高亮区域或拖动自由框选。", "After starting a capture, click a highlighted area or drag a custom rectangle."));
@@ -117,8 +147,11 @@ namespace FrameCutDesktop
                     problem = Words.Pick("请选择应用历史以外的目录。", "Choose a folder outside the app history.");
                 if (problem == null) try {
                     if (startup.Enabled && startup.SelectedIndex != (int)initialMode) Startup.Set((StartupMode)startup.SelectedIndex);
+                    media.AutoFavorite=autoFavorite.Checked;
+                    media.VideoFolder=videoPath.Text;media.GifFolder=gifPath.Text;
+                    media.VideoMinutes=(int)videoLimit.Value;media.GifMinutes=(int)gifLimit.Value;
                     problem = apply(bindings, (int)maximum.Value, folder.Text, language.SelectedIndex == 1 ? "en" : "zh",
-                        smart.Checked, circles.Checked, bubble.Checked);
+                        smart.Checked, circles.Checked, bubble.Checked, media, new Size((int)shelfWidth.Value,(int)shelfHeight.Value),master.Checked,tuck.Checked,targets.Checked);
                 } catch (Exception e) { problem = e.Message; }
                 if (problem != null) { MessageBox.Show(this, problem, "FrameCut"); return; }
                 DialogResult = DialogResult.OK;
@@ -136,6 +169,17 @@ namespace FrameCutDesktop
             Shown += delegate { if (rows.Items.Count > 0) rows.Items[0].Selected = true; ResizeColumns(); };
         }
 
+        private TextBox FolderRow(FlowLayoutPanel host,string label,string value){
+            AddLabel(host,label);var row=new FlowLayoutPanel{AutoSize=true,WrapContents=false};
+            var box=new TextBox{ReadOnly=true,Text=value,Width=320};
+            row.Controls.Add(box);row.Controls.Add(Theme.Button(Words.Pick("浏览…","Browse…"),delegate{
+                using(var chooser=new FolderBrowserDialog{SelectedPath=box.Text})if(chooser.ShowDialog(this)==DialogResult.OK)box.Text=chooser.SelectedPath;
+            }));host.Controls.Add(row);return box;
+        }
+        private static NumericUpDown NumberRow(FlowLayoutPanel host,string label,int min,int max,int value){
+            var row=new FlowLayoutPanel{AutoSize=true,WrapContents=false};AddLabel(row,label);
+            var n=new NumericUpDown{Minimum=min,Maximum=max,Value=value,Width=90};row.Controls.Add(n);host.Controls.Add(row);return n;
+        }
         private static void AddLabel(FlowLayoutPanel panel, string text)
         {
             panel.Controls.Add(new Label { Text = text, AutoSize = true, MaximumSize = new Size(470, 0),

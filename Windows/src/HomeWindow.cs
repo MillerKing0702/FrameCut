@@ -26,6 +26,11 @@ namespace FrameCutDesktop
         private readonly LibraryFavorites favoritePage;
         private readonly Action<SavedShot> pinHistory;
         private readonly Action favoritesChanged;
+        private readonly Button shelfButton;
+        internal bool CanFavoriteHere {get{return (viewer!=null && Native.IsForeground(viewer)) || Native.IsForeground(this) && (pages.Index==1||gallery.IsSelecting);}}
+        internal void UpdateShelfEntry(){shelfButton.Visible=storage.ShelfEnabled;}
+        internal event Action<bool> RecordRequested;
+        private readonly ContextMenuStrip recordingMenu=new ContextMenuStrip();
         internal bool AllowClose { private get; set; }
 
         internal HomeWindow(ShotStorage storage, Icon appIcon, Action capture, Action settings, Action openFavorites, Action<int> selectFavorite, Action<SavedShot> pinHistory, Action favoritesChanged)
@@ -55,7 +60,12 @@ namespace FrameCutDesktop
             shortcut=Glass.Label("",9);brand.Controls.Add(shortcut);header.Controls.Add(brand,1,0);
             var commands=new FlowLayoutPanel{AutoSize=true,Anchor=AnchorStyles.Right,WrapContents=false,BackColor=Color.Transparent};
             commands.Controls.Add(Glass.Button(Words.Pick("截图","Capture"),capture,true));
-            commands.Controls.Add(Glass.Button(Words.Pick("中转站","Shelf"),openFavorites));
+            var record=Glass.Button(Words.Pick("录制","Record"),delegate{});
+            recordingMenu.Items.Add(Words.Pick("区域录屏","Record video"),null,delegate{if(RecordRequested!=null)RecordRequested(false);});
+            recordingMenu.Items.Add(Words.Pick("制作 GIF 动图","Record GIF"),null,delegate{if(RecordRequested!=null)RecordRequested(true);});
+            recordingMenu.Items.Add(Words.Pick("从视频导出 GIF…","Export GIF from video…"),null,delegate{try{UserFiles.StartExport(null);}catch(Exception e){MessageBox.Show(this,e.Message,"FrameCut");}});
+            record.Click+=delegate{recordingMenu.Show(record,0,record.Height);};commands.Controls.Add(record);
+            shelfButton=Glass.Button(Words.Pick("中转站","Shelf"),openFavorites);commands.Controls.Add(shelfButton);UpdateShelfEntry();
             commands.Controls.Add(Glass.Button(Words.Pick("设置","Settings"),settings));
             header.Controls.Add(commands,2,0);layout.Controls.Add(header,0,0);
             var nav=new TableLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,ColumnCount=3,BackColor=Color.Transparent,
@@ -224,7 +234,7 @@ namespace FrameCutDesktop
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) desktopShare.Dispose();
+            if (disposing) {desktopShare.Dispose();recordingMenu.Dispose();}
             base.Dispose(disposing);
         }
     }

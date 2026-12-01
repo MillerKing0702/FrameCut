@@ -14,7 +14,7 @@ namespace FrameCutDesktop
         private readonly Panel content=new Panel{Dock=DockStyle.Fill,BackColor=Glass.Sheet};
         private readonly Label empty=Glass.Label("",12);
         private readonly ShelfList favorites = NewList(), history = NewList();
-        private readonly Button add,remove,pin;
+        private readonly Button add,remove,pin,makeGif;
         private readonly FlowLayoutPanel targets;
         private readonly Label status;
         private readonly ContextMenuStrip addMenu = new ContextMenuStrip();
@@ -23,9 +23,11 @@ namespace FrameCutDesktop
         private DropStrip strip;
         private System.Collections.Generic.List<OpenTarget> currentOptions;
 
+        private bool showTargets=true;
+        internal bool ShowTargets {set{if(showTargets==value)return;showTargets=value;shownTarget=null;RefreshTargets();}}
         internal TransferPanel(ShotStorage storage,Icon icon,Action<SavedShot> pinHistory)
         {
-            this.storage=storage; this.pinHistory=pinHistory;
+            this.storage=storage; this.pinHistory=pinHistory;showTargets=storage.ShelfTargets;
             Text=Words.Pick("一帧截图 · 中转站","FrameCut · Shelf");
             Icon=icon; Font=Theme.Font(10); TopMost=true; ShowInTaskbar=false;
             AutoScaleDimensions=new SizeF(96,96); AutoScaleMode=AutoScaleMode.Dpi;
@@ -47,8 +49,12 @@ namespace FrameCutDesktop
             toolbar.Controls.Add(tabs,0,0);
             remove=Glass.Button(Words.Pick("移除收藏","Remove"),RemoveSelected);
             pin=Glass.Button(Words.Pick("贴到屏幕","Pin to screen"),PinSelected);
+            makeGif=Glass.Button(Words.Pick("导出 GIF…","Export GIF…"),delegate{
+                var item=Selected;if(item==null)return;
+                Guard(()=>UserFiles.StartExport(item.SelectionKey));
+            });
             var actions=new FlowLayoutPanel{AutoSize=true,Anchor=AnchorStyles.Right,WrapContents=false,BackColor=Color.Transparent};
-            actions.Controls.AddRange(new Control[]{remove,pin});toolbar.Controls.Add(actions,1,0);
+            actions.Controls.AddRange(new Control[]{makeGif,remove,pin});toolbar.Controls.Add(actions,1,0);
             addMenu.Items.Add(Words.Pick("选择文件…","Choose files…"),null,delegate{
                 using(var dlg=new OpenFileDialog{Multiselect=true,Filter=Words.Pick("所有文件|*.*","All files|*.*")})
                     if(dlg.ShowDialog(this)==DialogResult.OK) Guard(()=>AddItems(dlg.FileNames.Select(Favorite.FromPath).ToArray()));
@@ -94,6 +100,7 @@ namespace FrameCutDesktop
                 Guard(delegate {
                     var data=item.DragData();dragging=item;
                     try {
+                        if(!showTargets){list.DoDragDrop(data,DragDropEffects.Copy);return;}
                         using(strip=new DropStrip(item,currentOptions??ShellTargets.For(item,this),OpenAfterDrop)){
                             strip.Place();strip.Show();strip.Update();
                             list.DoDragDrop(data,DragDropEffects.Copy);
@@ -202,6 +209,8 @@ namespace FrameCutDesktop
             if(targets==null || status==null)return;
             var item=Selected;
             remove.Enabled=item!=null;pin.Enabled=item!=null;
+            string ext=item!=null&&item.Kind==FavoriteKind.File?Path.GetExtension(item.Value).ToLowerInvariant():"";
+            makeGif.Visible=ext==".mp4"||ext==".mkv"||ext==".mov"||ext==".avi"||ext==".wmv";
             preview.ShowItem(item);
             if(item!=null && shownTarget!=null && shownTarget.Same(item))return;
             shownTarget=item;
@@ -209,8 +218,9 @@ namespace FrameCutDesktop
             while(targets.Controls.Count>0)targets.Controls[0].Dispose();
             status.Text=item==null?Words.Pick("拖入文件、文件夹或文字以收藏","Drop files, folders or text to save a favorite"):
                 Words.Pick("打开方式 · 拖到下方应用，或直接拖到其他窗口","Open with · Drop on an app below, or drag to another window");
-            targets.Visible=item!=null;
+            targets.Visible=item!=null && showTargets;
             if(item==null)return;
+            if(!showTargets){status.Text=Words.Pick("可直接拖到其他窗口","Drag to another window");return;}
             Guard(delegate{
                 currentOptions=ShellTargets.For(item,this);
                 foreach(var option in currentOptions){

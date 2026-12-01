@@ -55,6 +55,8 @@ namespace FrameCutDesktop
             } catch (EntryPointNotFoundException) { return 96; }
         }
 
+        [DllImport("user32.dll")]internal static extern bool DestroyIcon(IntPtr icon);
+
         internal static Bitmap GrabScreen(Rectangle screen)
         {
             IntPtr source = GetDC(IntPtr.Zero);

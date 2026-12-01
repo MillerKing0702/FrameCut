@@ -329,6 +329,8 @@ class InteractionTest {
     [STAThread] public static int Main(string[] args){
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
         try {
+            if(Environment.GetEnvironmentVariable("FRAMECUT_LONG_RECORD_TEST")=="1" || Environment.GetEnvironmentVariable("FRAMECUT_RECORD_ONLY")=="1"){RecordingTest.Run();return 0;}
+            RecordingTest.Run();
             FavoriteImageTest.Run();
             LibraryTest.Run();
             ShelfTest.Run();

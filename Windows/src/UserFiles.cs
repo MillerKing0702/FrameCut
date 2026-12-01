@@ -64,8 +64,12 @@ namespace FrameCutDesktop
 
         internal static int StartShelf(int parent)
         {
+            return StartUi("--shelf "+parent.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        internal static int StartExport(int? key){return StartUi("--gif-export"+(key.HasValue?" "+key.Value.ToString(System.Globalization.CultureInfo.InvariantCulture):""));}
+        internal static int StartOpenWith(int key){return StartUi("--open-favorite "+key.ToString(System.Globalization.CultureInfo.InvariantCulture));}
+        private static int StartUi(string args){
             string exe=System.Windows.Forms.Application.ExecutablePath;
-            string args="--shelf "+parent.ToString(System.Globalization.CultureInfo.InvariantCulture);
             using(var user=WindowsIdentity.GetCurrent()){
                 if(!new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator))
                     using(var proc=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe,args){UseShellExecute=false}))return proc.Id;

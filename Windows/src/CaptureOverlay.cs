@@ -7,7 +7,7 @@ using System.Windows.Forms;
 
 namespace FrameCutDesktop
 {
-    internal enum CaptureAction { Save, Copy, Pin }
+    internal enum CaptureAction { Save, Copy, Pin, RecordVideo, RecordGif }
 
     internal sealed class CaptureResult
     {
@@ -20,6 +20,8 @@ namespace FrameCutDesktop
     internal sealed class CaptureOverlay : Form
     {
         private readonly string hint;
+        private readonly CaptureAction? recordingMode;
+        private readonly ContextMenuStrip recordMenu=new ContextMenuStrip();
         private readonly WindowRegions regions;
         private readonly ShotStorage storage;
         private Font hintFont;
@@ -55,15 +57,18 @@ namespace FrameCutDesktop
         private int dpi = 96;
         internal CaptureResult Result { get; private set; }
 
-        internal CaptureOverlay(Bitmap frame, Rectangle screen, ShotStorage storage)
+        internal CaptureOverlay(Bitmap frame, Rectangle screen, ShotStorage storage,CaptureAction? recordingMode=null)
         {
             this.storage = storage;
+            this.recordingMode=recordingMode;
             brushWidth = storage.BrushWidth;
             mosaicWidth = storage.MosaicWidth;
             if (storage.DetectWindows) regions = new WindowRegions(screen, this, delegate {
                 if (gesture == Gesture.None) UpdateHover(PointToClient(Cursor.Position));
             }, frame);
             hint = regions == null ? Words.Pick("拖动框选    Esc 取消", "Drag to select    Esc to cancel") : Words.Pick("单击选框 · 滚轮切换层级 · 拖动自由框选 · Esc 取消", "Click to select · Wheel for parent/detail · Drag to draw · Esc to cancel");
+            if(recordingMode.HasValue)hint=(recordingMode==CaptureAction.RecordGif?"GIF":Words.Pick("录屏","Video"))+
+                Words.Pick(" · 框选后点击开始或按 Enter"," · Select the area, then click Start or press Enter");
             this.frame = frame;
             this.screen = screen;
             AutoScaleMode = AutoScaleMode.None;
@@ -101,6 +106,17 @@ namespace FrameCutDesktop
             toolTip = new ToolTip();
             toolTip.SetToolTip(pinButton, Words.Pick("置顶贴图", "Pin to screen"));
             tools.Controls.Add(pinButton);
+            if(recordingMode.HasValue){
+                foreach(Control tool in tools.Controls)tool.Visible=false;
+                tools.Controls.Add(Theme.Button(recordingMode==CaptureAction.RecordGif?Words.Pick("开始录 GIF","Start GIF"):Words.Pick("开始录屏","Start video"),
+                    ()=>Commit(recordingMode.Value),true));
+                tools.Controls.Add(Theme.Button(Words.Pick("取消","Cancel"),Close));
+            }else{
+                var record=Theme.Button(Words.Pick("录制 ▾","Record ▾"),delegate{});
+                recordMenu.Items.Add(Words.Pick("区域录屏","Record video"),null,delegate{Commit(CaptureAction.RecordVideo);});
+                recordMenu.Items.Add(Words.Pick("制作 GIF 动图","Record GIF"),null,delegate{Commit(CaptureAction.RecordGif);});
+                record.Click+=delegate{recordMenu.Show(record,0,record.Height);};tools.Controls.Add(record);
+            }
             Controls.Add(tools);
             brushMenu = new ContextMenuStrip();
             AddColor(Words.Pick("红色", "Red"), Color.FromArgb(255, 69, 69));
@@ -305,6 +321,7 @@ namespace FrameCutDesktop
         }
         protected override bool ProcessCmdKey(ref Message msg,Keys key)
         {
+            if(recordingMode.HasValue && key==Keys.Enter && !selection.IsEmpty){Commit(recordingMode.Value);return true;}
             Keys direction=key&Keys.KeyCode;
             bool resize=(key&Keys.Modifiers)==Keys.Shift;
             if(!selection.IsEmpty && gesture==Gesture.None && !brushMenu.Visible && (sizeMenu==null||!sizeMenu.Visible)
@@ -585,6 +602,10 @@ namespace FrameCutDesktop
         private void Commit(CaptureAction action)
         {
             if (selection.IsEmpty || gesture != Gesture.None || Result != null) return;
+            if(action==CaptureAction.RecordGif || action==CaptureAction.RecordVideo){
+                Result=new CaptureResult(null,action,new Rectangle(PointToScreen(selection.Location),selection.Size));
+                Hide();Close();return;
+            }
             var image = new Bitmap(selection.Width, selection.Height, PixelFormat.Format24bppRgb);
             using (var g = Graphics.FromImage(image)) {
                 g.DrawImage(frame, new Rectangle(Point.Empty, selection.Size), selection, GraphicsUnit.Pixel);
@@ -597,10 +618,12 @@ namespace FrameCutDesktop
 
         internal bool CanRun(Command action)
         {
-            if (brushMenu.Visible || (sizeMenu != null && sizeMenu.Visible)) return false;
+            if (recordMenu.Visible || brushMenu.Visible || (sizeMenu != null && sizeMenu.Visible)) return false;
             if (action == Command.CancelCapture) return true;
+            if(recordingMode.HasValue)return !selection.IsEmpty && gesture==Gesture.None &&
+                (action==Command.SaveCapture || action==(recordingMode==CaptureAction.RecordGif?Command.RecordGif:Command.RecordVideo));
             return !selection.IsEmpty && gesture == Gesture.None &&
-                (action == Command.SaveCapture || action == Command.CopyCapture || action == Command.PinCapture ||
+                (action == Command.SaveCapture || action == Command.CopyCapture || action == Command.PinCapture || action==Command.RecordVideo || action==Command.RecordGif ||
                  action == Command.ToggleBrush || action == Command.UndoInk);
         }
 
@@ -608,7 +631,9 @@ namespace FrameCutDesktop
         {
             switch (action) {
                 case Command.CancelCapture: Close(); break;
-                case Command.SaveCapture: Commit(CaptureAction.Save); break;
+                case Command.RecordVideo: Commit(CaptureAction.RecordVideo); break;
+                case Command.RecordGif: Commit(CaptureAction.RecordGif); break;
+                case Command.SaveCapture: Commit(recordingMode??CaptureAction.Save); break;
                 case Command.CopyCapture: Commit(CaptureAction.Copy); break;
                 case Command.UndoInk: Undo(); break;
                 case Command.ToggleBrush: SetDrawing(!drawing); break;
@@ -627,7 +652,7 @@ namespace FrameCutDesktop
                 toolTip.Dispose();
                 foreach (ToolStripItem item in brushMenu.Items)
                     if (item.Image != null) item.Image.Dispose();
-                brushMenu.Dispose();
+                brushMenu.Dispose();recordMenu.Dispose();
             }
             base.Dispose(disposing);
         }

@@ -14,7 +14,7 @@ namespace FrameCutDesktop
         private readonly ShelfList list;
         private readonly Label empty,detail;
         private readonly FavoritePreview preview=new FavoritePreview();
-        private readonly Button add,remove,more;
+        private readonly Button add,remove,more,makeGif;
         private readonly ContextMenuStrip addMenu=new ContextMenuStrip();
         internal int Total {get;private set;}
         internal LibraryFavorites(ShotStorage storage,Action<int> transfer,Action changed){
@@ -38,7 +38,8 @@ namespace FrameCutDesktop
             addMenu.Items.Add(Words.Pick("从剪贴板收藏","Add from clipboard"),null,delegate{Edit(()=>Add(storage.Favorites.ReadDrop(Clipboard.GetDataObject())));});
             remove=Glass.Button(Words.Pick("移除收藏","Remove"),RemoveSelected);
             more=Glass.Button(Words.Pick("打开方式…","Open with…"),Open);
-            bar.Controls.AddRange(new Control[]{add,more,remove});
+            makeGif=Glass.Button(Words.Pick("导出 GIF…","Export GIF…"),delegate{var item=Selected;if(item!=null)try{UserFiles.StartExport(item.SelectionKey);}catch(Exception e){detail.Text=e.Message;}});
+            bar.Controls.AddRange(new Control[]{add,more,makeGif,remove});
             list=new ShelfList{Dock=DockStyle.Fill,ShowItemToolTips=true};list.StyleCards();
             list.SelectedIndexChanged+=delegate{UpdateActions();};list.DoubleClick+=delegate{Open();};
             EnableDrop(list);
@@ -88,6 +89,7 @@ namespace FrameCutDesktop
         }
         private void UpdateActions(){
             var item=Selected;more.Enabled=remove.Enabled=item!=null;
+            makeGif.Visible=GifClipExport.Supported(item);
             preview.ShowItem(item);
             more.Text=item!=null&&item.Kind==FavoriteKind.Text?Words.Pick("查看全文","Full text"):Words.Pick("打开方式…","Open with…");
             if(detail!=null)detail.Text=item==null?Words.Pick("文件与文件夹按原路径收藏","Files and folders keep their original paths"):

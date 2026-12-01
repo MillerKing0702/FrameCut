@@ -68,6 +68,13 @@ namespace FrameCutDesktop
                 catch {pending.Clear();throw;}
             }
         }
+        internal void Disable(){
+            pending.Clear();
+            if(Handle!=IntPtr.Zero){
+                int old=child;Deliver(ShelfCommand.Quit,0);child=0;ready.Stop();
+                if(old!=parent)try{using(var p=Process.GetProcessById(old))p.WaitForExit(1200);}catch(ArgumentException){}
+            }else if(ready.Enabled)pending.Enqueue(new KeyValuePair<ShelfCommand,int>(ShelfCommand.Quit,0));
+        }
         public void Dispose(){Send(ShelfCommand.Quit);ready.Dispose();}
     }
 
@@ -98,20 +105,27 @@ namespace FrameCutDesktop
         private readonly RegisteredWaitHandle parentExit;
         private readonly System.Windows.Forms.Timer parentCheck;
         private bool enabled, captured, resumePanel;
+        private Size shelfSize, configuredSize;
 
         internal ShelfHost(int parent,string root,string pictures){
             using(var user=WindowsIdentity.GetCurrent())if(new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator))
                 throw new InvalidOperationException("The transfer shelf requires standard user privileges.");
             this.root=root;this.pictures=pictures;
-            var storage=new ShotStorage(root,pictures);Words.Use(storage.Language);enabled=storage.ShowBubble;
+            var storage=new ShotStorage(root,pictures);Words.Use(storage.Language);enabled=storage.ShowBubble;shelfSize=configuredSize=storage.ShelfSize;
             icon=FrameCutIcon.Load(32);
             panel=new TransferPanel(storage,icon,shot=>{
                 byte[] key=HistoryKey(shot.Path); if(key==null)return;
                 IntPtr target=ShelfClient.FindWindow(null,"FrameCut commands");
                 if(target!=IntPtr.Zero)Native.PostMessage(target,ShelfClient.PinMessage,(IntPtr)BitConverter.ToInt32(key,0),(IntPtr)BitConverter.ToInt32(key,4));
             });
+            panel.ResizeEnd+=delegate{
+                int dpi=Native.DpiForWindow(panel.Handle);
+                shelfSize=ShelfSizing.Clamp(new Size(panel.ClientSize.Width*96/dpi,panel.ClientSize.Height*96/dpi));
+                ShelfSizing.Apply(panel,shelfSize,Screen.FromControl(panel).WorkingArea);
+            };
             bubble=new EdgeBubble(root,()=>{if(panel.Visible)panel.Hide();else ShowPanel(false);});
             panel.VisibleChanged+=delegate{if(!panel.Visible && enabled&&!captured)bubble.Arm();};
+            bubble.AutoTuck=storage.ShelfTuck;panel.ShowTargets=storage.ShelfTargets;
             var ui=panel.Handle;
             var parentHandle=OpenProcess(0x00100000,false,parent);
             if(parentHandle.IsInvalid){
@@ -148,6 +162,7 @@ namespace FrameCutDesktop
             if(!panel.Visible || recall && !current.IntersectsWith(panel.Bounds)){
                 Rectangle anchor=enabled && current.IntersectsWith(bubble.Bounds)?bubble.Bounds:new Rectangle(Cursor.Position,Size.Empty);
                 Rectangle area=Screen.FromRectangle(anchor).WorkingArea;
+                ShelfSizing.Apply(panel,shelfSize,area);
                 int x=anchor.Left+anchor.Width/2>area.Left+area.Width/2?anchor.Left-panel.Width-6:anchor.Right+6;
                 panel.Location=new Point(Theme.Clamp(x,area.Left,area.Right-panel.Width),
                     Theme.Clamp(anchor.Top,area.Top,area.Bottom-panel.Height));
@@ -158,7 +173,13 @@ namespace FrameCutDesktop
         private void Run(ShelfCommand cmd,int arg){
             switch(cmd){
             case ShelfCommand.Sync:
-                enabled=new ShotStorage(root,pictures).ShowBubble;
+                var prefs=new ShotStorage(root,pictures);
+                if(!prefs.ShelfEnabled){panel.BeginInvoke((Action)ExitThread);break;}
+                enabled=prefs.ShowBubble;bubble.AutoTuck=prefs.ShelfTuck;panel.ShowTargets=prefs.ShelfTargets;
+                if(configuredSize!=prefs.ShelfSize){
+                    shelfSize=configuredSize=prefs.ShelfSize;
+                    ShelfSizing.Apply(panel,shelfSize,Screen.FromControl(panel.Visible?(Control)panel:bubble).WorkingArea);
+                }
                 if(!captured && enabled){bubble.Show();bubble.Arm();}else bubble.Hide();
                 if(panel.Visible)panel.RefreshItems();break;
             case ShelfCommand.Locate: captured=false;resumePanel=false;enabled=true;bubble.Reveal(true);bubble.Show();bubble.Arm();break;
@@ -228,7 +249,9 @@ namespace FrameCutDesktop
         }
         protected override bool ShowWithoutActivation {get{return true;}}
         protected override CreateParams CreateParams {get{var cp=base.CreateParams;cp.ExStyle|=0x80;return cp;}}
-        internal void Arm(){idle.Stop();if(Visible&&!folded)idle.Start();}
+        private bool autoTuck=true;
+        internal bool AutoTuck {set{autoTuck=value;if(!value&&folded){folded=false;DockSide();}Arm();}}
+        internal void Arm(){idle.Stop();if(autoTuck&&Visible&&!folded)idle.Start();}
         private void DockSide(){
             int size=Side,w=folded?Math.Max(28,(size*3)/5):size;
             top=Theme.Clamp(top,area.Top,area.Bottom-size);

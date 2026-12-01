@@ -11,7 +11,7 @@ namespace FrameCutDesktop
     {
         Capture, CloseSelectedPins, CloseAllPins,
         SaveCapture, CopyCapture, PinCapture, ToggleBrush, UndoInk, CancelCapture,
-        PreviousImage, NextImage, CloseViewer, SelectHistory, ClearHistorySelection, RepeatCapture, Collect, PinClipboard, TogglePins
+        PreviousImage, NextImage, CloseViewer, SelectHistory, ClearHistorySelection, RepeatCapture, Collect, PinClipboard, TogglePins, RecordVideo, RecordGif, StopRecording
     }
 
     internal sealed class Shortcut
@@ -97,6 +97,9 @@ namespace FrameCutDesktop
         }
 
         internal static readonly Entry[] Entries = {
+            new Entry(Command.RecordVideo,"区域录屏","桌面",Keys.ControlKey,Keys.Menu,Keys.R),
+            new Entry(Command.RecordGif,"录制动图","桌面",Keys.ControlKey,Keys.Menu,Keys.G),
+            new Entry(Command.StopRecording,"停止录制","桌面",Keys.ControlKey,Keys.Menu,Keys.F12),
             new Entry(Command.RepeatCapture,"原区域重截","桌面",Keys.ControlKey,Keys.Menu,Keys.F1),
             new Entry(Command.Collect,"收藏","桌面",Keys.ControlKey,Keys.Menu,Keys.B),
             new Entry(Command.PinClipboard,"剪贴板贴图","桌面",Keys.ControlKey,Keys.Menu,Keys.V),
