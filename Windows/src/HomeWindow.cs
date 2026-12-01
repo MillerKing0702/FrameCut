@@ -21,11 +21,17 @@ namespace FrameCutDesktop
         private readonly Label help;
         private HistoryViewer viewer;
         private bool sharing;
+        private readonly FlowLayoutPanel favoritesBar;
+        private readonly Action<int> selectFavorite;
+        private readonly Action<SavedShot> pinHistory;
+        private readonly Action favoritesChanged;
         internal bool AllowClose { private get; set; }
 
-        internal HomeWindow(ShotStorage storage, Icon appIcon, Action capture, Action settings)
+        internal HomeWindow(ShotStorage storage, Icon appIcon, Action capture, Action settings, Action openFavorites, Action<int> selectFavorite, Action<SavedShot> pinHistory, Action favoritesChanged)
         {
             this.storage = storage;
+            this.selectFavorite=selectFavorite;
+            this.pinHistory=pinHistory; this.favoritesChanged=favoritesChanged;
             Icon = appIcon;
             Text = Words.Pick("一帧截图", "FrameCut");
             AutoScaleDimensions = new SizeF(96, 96);
@@ -36,9 +42,10 @@ namespace FrameCutDesktop
             Font = Theme.Font(10f);
             BackColor = Theme.Paper;
             DoubleBuffered = true;
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4,
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5,
                 Padding = new Padding(16, 10, 16, 10), BackColor = Theme.Paper };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -64,6 +71,7 @@ namespace FrameCutDesktop
             var headerButtons = new FlowLayoutPanel { AutoSize = true, Anchor = AnchorStyles.Right,
                 FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
             headerButtons.Controls.Add(Theme.Button(Words.Pick("设置", "Settings"), settings));
+            headerButtons.Controls.Add(Theme.Button(Words.Pick("中转站","Shelf"),openFavorites));
             var screenshot = Theme.Button(Words.Pick("截图", "Capture"), capture);
             screenshot.BackColor = Theme.Mint;
             headerButtons.Controls.Add(screenshot);
@@ -84,12 +92,14 @@ namespace FrameCutDesktop
             selectButton = Theme.Button(Words.Pick("多选", "Select"), () => gallery.SelectMode(!gallery.IsSelecting));
             selectButton.Anchor = AnchorStyles.Right;
             listHeader.Controls.Add(selectButton, 2, 0);
-            layout.Controls.Add(listHeader, 0, 1);
+            favoritesBar=new FlowLayoutPanel {Dock=DockStyle.Fill,AutoSize=true,WrapContents=true,BackColor=Color.White};
+            layout.Controls.Add(favoritesBar,0,1);
+            layout.Controls.Add(listHeader, 0, 2);
 
             gallery = new HistoryGallery { Dock = DockStyle.Fill, Margin = new Padding(0), Font = Theme.Font(9f) };
             gallery.OpenImage += ViewShot;
             gallery.SelectionChanged += UpdateSelection;
-            layout.Controls.Add(gallery, 0, 2);
+            layout.Controls.Add(gallery, 0, 3);
 
             var footer = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
                 BackColor = Theme.Paper };
@@ -115,15 +125,36 @@ namespace FrameCutDesktop
             shareButton = Theme.Button(Words.Pick("分享", "Share"), ShareSelection, true);
             shareButton.Anchor = AnchorStyles.Right;
             shareButton.Margin = new Padding(0);
-            selectionBar.Controls.Add(shareButton, 2, 0);
+            var outputs=new FlowLayoutPanel {AutoSize=true,WrapContents=false};
+            outputs.Controls.Add(Theme.Button(Words.Pick("收藏","Favorite"),()=>FavoriteSelection()));
+            outputs.Controls.Add(shareButton);
+            selectionBar.Controls.Add(outputs, 2, 0);
             footer.Controls.Add(selectionBar, 0, 1);
-            layout.Controls.Add(footer, 0, 3);
+            layout.Controls.Add(footer, 0, 4);
             Controls.Add(layout);
             Reload();
         }
 
+        private void RefreshFavoriteBar(){
+            if(favoritesBar==null)return;
+            favoritesBar.SuspendLayout();
+            try{
+                while(favoritesBar.Controls.Count>0)favoritesBar.Controls[0].Dispose();
+                var label=new Label{AutoSize=true,Padding=new Padding(6,9,3,4),ForeColor=Theme.Green,Text=Words.Pick("收藏夹","Favorites")};
+                favoritesBar.Controls.Add(label);
+                var recent=storage.Favorites.List().Take(3).ToArray();
+                if(recent.Length==0)favoritesBar.Controls.Add(new Label{AutoSize=true,Padding=new Padding(3,9,3,4),
+                    ForeColor=Theme.Muted,Text=Words.Pick("从截图历史收藏，或拖入中转站","Favorite a screenshot or drop items into the shelf")});
+                foreach(var item in recent){
+                    var favorite=item;string title=favorite.Name;
+                    var button=Theme.Button(title.Length>18?title.Substring(0,17)+"…":title,()=>selectFavorite(favorite.SelectionKey));
+                    button.AccessibleDescription=favorite.Kind==FavoriteKind.Text?favorite.Name:favorite.Value;favoritesBar.Controls.Add(button);
+                }
+            }finally{favoritesBar.ResumeLayout();}
+        }
         internal void Reload()
         {
+            RefreshFavoriteBar();
             gallery.Replace(storage.List());
             count.Text = gallery.Shots.Length + " / " + storage.Limit;
         }
@@ -144,7 +175,7 @@ namespace FrameCutDesktop
 
         private void ViewShot(int index)
         {
-            using (var modal = new HistoryViewer(gallery.Shots, index, Screen.FromControl(this).Bounds)) {
+            using (var modal = new HistoryViewer(gallery.Shots, index, Screen.FromControl(this).Bounds, pinHistory, FavoriteShots)) {
                 viewer = modal;
                 modal.ShowDialog(this);
                 viewer = null;
@@ -160,6 +191,18 @@ namespace FrameCutDesktop
             selected.Text = string.Format(Words.Pick("已选 {0} 张", "{0} selected"), number);
             shareButton.Enabled = number > 0 && !sharing;
             deleteButton.Enabled = number > 0;
+        }
+
+        internal bool FavoriteSelection(){
+            if(viewer!=null){viewer.FavoriteCurrent();return true;}
+            if(!Native.IsForeground(this)||!gallery.IsSelecting)return false;
+            var shots=gallery.SelectedShots();if(shots.Length==0)return false;
+            FavoriteShots(shots);return true;
+        }
+        private void FavoriteShots(SavedShot[] shots){
+            try{storage.Favorites.Change(shots.Select(x=>new Favorite(FavoriteKind.File,x.Path)),true);
+                RefreshFavoriteBar();favoritesChanged();selected.Text=Words.Pick("已收藏 ","Saved to favorites: ")+shots.Length;}
+            catch(Exception e){MessageBox.Show(this,e.Message,"FrameCut");}
         }
 
         private void DeleteSelection()
@@ -217,6 +260,7 @@ namespace FrameCutDesktop
         protected override void OnActivated(EventArgs e)
         {
             base.OnActivated(e);
+            RefreshFavoriteBar();
             Native.MakeOpaque(Handle);
             Invalidate(true);
         }

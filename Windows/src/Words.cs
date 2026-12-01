@@ -11,6 +11,10 @@ namespace FrameCutDesktop
         {
             if (!english) return value;
             switch (value) {
+                case "原区域重截": return "Recapture last area";
+                case "收藏": return "Favorite / add";
+                case "剪贴板贴图": return "Pin clipboard image";
+                case "隐藏或恢复贴图": return "Hide / restore pins";
                 case "上一张": return "Previous image";
                 case "下一张": return "Next image";
                 case "保存截图": return "Save capture";

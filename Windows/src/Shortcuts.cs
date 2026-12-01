@@ -11,7 +11,7 @@ namespace FrameCutDesktop
     {
         Capture, CloseSelectedPins, CloseAllPins,
         SaveCapture, CopyCapture, PinCapture, ToggleBrush, UndoInk, CancelCapture,
-        PreviousImage, NextImage, CloseViewer, SelectHistory, ClearHistorySelection
+        PreviousImage, NextImage, CloseViewer, SelectHistory, ClearHistorySelection, RepeatCapture, Collect, PinClipboard, TogglePins
     }
 
     internal sealed class Shortcut
@@ -97,6 +97,10 @@ namespace FrameCutDesktop
         }
 
         internal static readonly Entry[] Entries = {
+            new Entry(Command.RepeatCapture,"原区域重截","桌面",Keys.ControlKey,Keys.Menu,Keys.F1),
+            new Entry(Command.Collect,"收藏","桌面",Keys.ControlKey,Keys.Menu,Keys.B),
+            new Entry(Command.PinClipboard,"剪贴板贴图","桌面",Keys.ControlKey,Keys.Menu,Keys.V),
+            new Entry(Command.TogglePins,"隐藏或恢复贴图","桌面",Keys.ControlKey,Keys.Menu,Keys.H),
             new Entry(Command.Capture, "开始截图", "桌面", Keys.F1),
             new Entry(Command.CloseSelectedPins, "关闭选中贴图", "桌面", Keys.Escape),
             new Entry(Command.CloseAllPins, "关闭全部贴图", "桌面", Keys.ControlKey, Keys.Escape),
@@ -126,8 +130,8 @@ namespace FrameCutDesktop
                 if (this[item.Action].Count == 0) continue;
                 Entry duplicate = Entries.FirstOrDefault(other => other.Action != item.Action
                     && (other.Group == item.Group
-                        || (item.Action == Command.Capture && other.Group == "截图历史")
-                        || (other.Action == Command.Capture && item.Group == "截图历史"))
+                        || (item.Group == "桌面" && other.Group == "截图历史")
+                        || (other.Group == "桌面" && item.Group == "截图历史"))
                     && this[other.Action].Code == this[item.Action].Code);
                 if (duplicate != null) return string.Format(Words.Pick("「{0}」和「{1}」使用了相同快捷键。", "{0} and {1} use the same shortcut."), item.Label, duplicate.Label);
             }
@@ -151,6 +155,7 @@ namespace FrameCutDesktop
         private readonly Func<Command, bool> enabled;
         private readonly Action<Command> execute;
         private readonly Action open;
+        internal event Action<int,int> HistoryPin;
         private readonly HashSet<Keys> down = new HashSet<Keys>();
         private readonly HashSet<Keys> swallowed = new HashSet<Keys>();
         private readonly HashSet<Keys> recordingDown = new HashSet<Keys>();
@@ -170,6 +175,7 @@ namespace FrameCutDesktop
             Apply(map);
             CreateHandle(new CreateParams { Caption = "FrameCut commands" });
             Native.ChangeWindowMessageFilterEx(Handle, (uint)OpenMessage, 1, IntPtr.Zero);
+            Native.ChangeWindowMessageFilterEx(Handle,(uint)ShelfClient.PinMessage,1,IntPtr.Zero);
             callback = HandleKeyboard;
             hook = SetWindowsHookEx(KeyboardLowLevel, callback, GetModuleHandle(null), 0);
         }
@@ -255,7 +261,9 @@ namespace FrameCutDesktop
 
         protected override void WndProc(ref Message message)
         {
-            if (message.Msg == InvokeCommand) {
+            if (message.Msg==ShelfClient.PinMessage) {
+                if(HistoryPin!=null)HistoryPin(unchecked((int)message.WParam.ToInt64()),unchecked((int)message.LParam.ToInt64()));
+            } else if (message.Msg == InvokeCommand) {
                 Command command = (Command)message.WParam.ToInt32();
                 if (enabled(command)) execute(command);
             } else if (message.Msg == OpenMessage) {

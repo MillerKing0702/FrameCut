@@ -34,6 +34,11 @@ namespace FrameCutDesktop
             return form != null && form.IsHandleCreated && form.Handle == GetForegroundWindow();
         }
 
+        internal static void ClickThrough(IntPtr handle,bool enabled){
+            int style=GetWindowLong(handle,-20);
+            SetWindowLong(handle,-20,enabled?style|0x20:style&~0x20);
+        }
+
         internal static void MakeOpaque(IntPtr window)
         {
             const int extendedStyle = -20;

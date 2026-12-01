@@ -24,7 +24,8 @@ namespace FrameCutDesktop
         private readonly ShotStorage storage;
         private Font hintFont;
         private Rectangle hintBounds;
-        private Rectangle hover;
+        private Rectangle hover, lens;
+        private Point lensPoint;
         private bool mosaic;
         private bool dragged;
         private enum Gesture { None, Select, Move, Resize, Draw }
@@ -265,10 +266,60 @@ namespace FrameCutDesktop
                     }
                 } else {
                     PaintSelection(g, paint);
+                    if(!lens.IsEmpty && lens.IntersectsWith(paint))PaintLens(g);
                 }
             } finally {
                 g.Restore(state);
             }
+        }
+
+        private void SetLens(Point p,bool visible)
+        {
+            Rectangle old=lens;
+            lens=Rectangle.Empty;
+            if(visible){
+                int w=Dp(126),h=Dp(100);
+                int x=p.X+Dp(18);if(x+w>ClientSize.Width)x=p.X-w-Dp(18);
+                int y=p.Y-h-Dp(12);if(y<0)y=p.Y+Dp(16);
+                lens=new Rectangle(Theme.Clamp(x,0,ClientSize.Width-w),Theme.Clamp(y,0,ClientSize.Height-h),w,h);
+                lensPoint=new Point(Theme.Clamp(p.X,0,frame.Width-1),Theme.Clamp(p.Y,0,frame.Height-1));
+            }
+            if(!old.IsEmpty)Invalidate(old);
+            if(!lens.IsEmpty)Invalidate(lens);
+        }
+        private void PaintLens(Graphics g)
+        {
+            int footer=Dp(24), zoom=Dp(5);
+            int sx=Math.Min(frame.Width,Math.Max(1,lens.Width/zoom)),sy=Math.Min(frame.Height,Math.Max(1,(lens.Height-footer)/zoom));
+            int x=Theme.Clamp(lensPoint.X-sx/2,0,frame.Width-sx),y=Theme.Clamp(lensPoint.Y-sy/2,0,frame.Height-sy);
+            var imageArea=new Rectangle(lens.X+1,lens.Y+1,lens.Width-2,lens.Height-footer-2);
+            g.FillRectangle(Brushes.Black,lens);
+            g.InterpolationMode=InterpolationMode.NearestNeighbor;
+            g.PixelOffsetMode=PixelOffsetMode.Half;
+            g.DrawImage(frame,imageArea,new Rectangle(x,y,sx,sy),GraphicsUnit.Pixel);
+            int px=imageArea.Left+(int)((lensPoint.X-x+.5)*imageArea.Width/sx);
+            int py=imageArea.Top+(int)((lensPoint.Y-y+.5)*imageArea.Height/sy);
+            g.DrawLine(Pens.LimeGreen,px-6,py,px+6,py);g.DrawLine(Pens.LimeGreen,px,py-6,px,py+6);
+            TextRenderer.DrawText(g,selection.Width+" × "+selection.Height,Font,new Rectangle(lens.X,lens.Bottom-footer,lens.Width,footer),
+                Color.White,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
+        }
+        protected override bool ProcessCmdKey(ref Message msg,Keys key)
+        {
+            Keys direction=key&Keys.KeyCode;
+            bool resize=(key&Keys.Modifiers)==Keys.Shift;
+            if(!selection.IsEmpty && gesture==Gesture.None && !brushMenu.Visible && (sizeMenu==null||!sizeMenu.Visible)
+                && (resize||(key&Keys.Modifiers)==Keys.None) &&
+                (direction==Keys.Left||direction==Keys.Up||direction==Keys.Right||direction==Keys.Down)){
+                int dx=direction==Keys.Left?-1:direction==Keys.Right?1:0;
+                int dy=direction==Keys.Up?-1:direction==Keys.Down?1:0;
+                var old=selection;
+                if(resize)selection.Size=new Size(Theme.Clamp(selection.Width+dx,1,ClientSize.Width-selection.X),
+                    Theme.Clamp(selection.Height+dy,1,ClientSize.Height-selection.Y));
+                else selection.Offset(Theme.Clamp(dx,-selection.Left,ClientSize.Width-selection.Right),
+                    Theme.Clamp(dy,-selection.Top,ClientSize.Height-selection.Bottom));
+                InvalidateSelectionChange(old);PositionTools();return true;
+            }
+            return base.ProcessCmdKey(ref msg,key);
         }
 
         private void UpdateHover(Point p)
@@ -337,6 +388,7 @@ namespace FrameCutDesktop
                 else if (selection.Contains(start)) gesture = Gesture.Move;
                 else gesture = Gesture.Select;
             }
+            if(gesture==Gesture.Resize)SetLens(start,true);
             Capture = true;
             tools.Visible = false;
             InvalidateBorder();
@@ -352,6 +404,7 @@ namespace FrameCutDesktop
                 return;
             }
             UpdateGesture(Clip(e.Location));
+            if(gesture==Gesture.Resize)SetLens(Clip(e.Location),true);
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
@@ -375,6 +428,7 @@ namespace FrameCutDesktop
             if (selection == hover) hover = Rectangle.Empty;
             else if (!selection.IsEmpty) ChangeHover(Rectangle.Empty);
             else UpdateHover(e.Location);
+            SetLens(Point.Empty,false);
             gesture = Gesture.None;
             Capture = false;
             PositionTools();

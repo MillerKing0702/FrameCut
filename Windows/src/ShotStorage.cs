@@ -35,12 +35,17 @@ namespace FrameCutDesktop
         internal int[] Palette { get; private set; }
         private readonly string settingsFile;
         internal readonly string HistoryFolder;
+        internal readonly Favorites Favorites;
+        internal bool ShowBubble { get; private set; }
+        internal string DataFolder { get { return root; } }
         internal int Limit { get; private set; }
         internal ShortcutMap Shortcuts { get; private set; }
 
         internal ShotStorage(string root, string pictures)
         {
             this.root = root;
+            Favorites = new Favorites(root);
+            ShowBubble = true;
             DefaultPictures = Pictures = pictures;
             Language = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? "zh" : "en";
             DetectWindows = true;
@@ -83,6 +88,7 @@ namespace FrameCutDesktop
                         case "language":
                             if (fields[1] == "en" || fields[1] == "zh") Language = fields[1];
                             continue;
+                        case "bubble": ShowBubble = fields[1]=="1"; continue;
                         case "smart": DetectWindows = fields[1] == "1"; continue;
                         case "circles": SmoothCircles = fields[1] == "1"; continue;
                         case "palette":
@@ -126,13 +132,13 @@ namespace FrameCutDesktop
             SaveSettings(Shortcuts, Limit, Pictures, Language, DetectWindows, SmoothCircles, Palette, PaletteMask, brush, mosaic);
         }
 
-        internal void SaveSettings(ShortcutMap shortcuts, int limit, string folder, string language, bool smart, bool circles, int[] palette, int? occupied = null, int? brush = null, int? mosaic = null)
+        internal void SaveSettings(ShortcutMap shortcuts, int limit, string folder, string language, bool smart, bool circles, int[] palette, int? occupied = null, int? brush = null, int? mosaic = null, bool? bubble = null)
         {
             using (UserFiles.Enter()) {
                 Directory.CreateDirectory(root);
                 string temp = settingsFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 var settings = new List<string> { "limit=" + limit, "pictures=" + folder, "language=" + language,
-                    "smart=" + (smart ? "1" : "0"), "circles=" + (circles ? "1" : "0"),
+                    "bubble=" + ((bubble ?? ShowBubble) ? "1" : "0"), "smart=" + (smart ? "1" : "0"), "circles=" + (circles ? "1" : "0"),
                     "paletteMask=" + (occupied ?? PaletteMask), "brushWidth=" + (brush ?? BrushWidth),
                     "mosaicWidth=" + (mosaic ?? MosaicWidth), "palette=" + string.Join(",", palette.Select(c => (c & 0xffffff).ToString("X6"))) };
                 settings.AddRange(ShortcutMap.Entries.Select(entry => "shortcut." + entry.Action + "=" + shortcuts[entry.Action].Code));
@@ -142,6 +148,7 @@ namespace FrameCutDesktop
                     else File.Move(temp, settingsFile);
                 } finally { if (File.Exists(temp)) File.Delete(temp); }
                 Shortcuts = shortcuts.Copy();
+                ShowBubble = bubble ?? ShowBubble;
                 Pictures = folder;
                 Language = language;
                 DetectWindows = smart;
@@ -195,13 +202,17 @@ namespace FrameCutDesktop
 
         private void Trim(string retain = null)
         {
-            int kept = retain == null ? 0 : 1;
-            foreach (SavedShot shot in List()) {
-                if (StringComparer.Ordinal.Equals(shot.Path, retain)) continue;
-                if (++kept <= Limit) continue;
-                try { File.Delete(shot.Path); }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
+            using (Favorites.Lock()) {
+                var protectedPaths = new HashSet<string>(Favorites.List().Where(f=>f.Kind==FavoriteKind.File)
+                    .Select(f=>f.Value),StringComparer.OrdinalIgnoreCase);
+                int kept = retain == null ? 0 : 1;
+                foreach (SavedShot shot in List()) {
+                    if (StringComparer.OrdinalIgnoreCase.Equals(shot.Path,retain) || protectedPaths.Contains(shot.Path)) continue;
+                    if (++kept <= Limit) continue;
+                    try { File.Delete(shot.Path); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
             }
         }
 

@@ -17,6 +17,11 @@ namespace FrameCutDesktop
         private Rectangle initial;
         private int horizontal;
         private int vertical;
+        private bool passThrough;
+        private byte alpha=255;
+        internal void SetPassThrough(bool value){
+            passThrough=value;if(IsHandleCreated)Native.ClickThrough(Handle,value);
+        }
         private bool tracking;
         private bool moved;
         internal bool SelectedPin { get; private set; }
@@ -39,6 +44,13 @@ namespace FrameCutDesktop
             menu.Items.Add(Words.Pick("关闭这张贴图", "Close this pin"), null, delegate { Close(); });
             menu.Items.Add(Words.Pick("取消选中贴图", "Close selected pins"), null, delegate { closeSelected(); });
             menu.Items.Add(Words.Pick("一键取消全部贴图", "Close all pins"), null, delegate { closeAll(); });
+            var opacity=new ToolStripMenuItem(Words.Pick("透明度","Opacity"));
+            foreach(int percent in new[]{100,75,50,30}){
+                int level=percent;
+                opacity.DropDownItems.Add(level+"%",null,delegate {alpha=(byte)(255*level/100);surface.Present(Handle,Bounds,PaintFrame,alpha);});
+            }
+            menu.Items.Add(opacity);
+            menu.Items.Add(Words.Pick("鼠标穿透（从托盘恢复）","Click through (restore from tray)"),null,delegate{SetPassThrough(true);});
             ContextMenuStrip = menu;
         }
 
@@ -48,21 +60,21 @@ namespace FrameCutDesktop
         {
             get {
                 CreateParams parameters = base.CreateParams;
-                parameters.ExStyle |= 0x80 | 0x80000; // WS_EX_TOOLWINDOW | WS_EX_LAYERED
+                parameters.ExStyle |= 0x80 | 0x80000 | (passThrough?0x20:0); // WS_EX_TOOLWINDOW | WS_EX_LAYERED
                 return parameters;
             }
         }
 
         protected override void OnShown(EventArgs e)
         {
-            surface.Present(Handle, Bounds, PaintFrame);
+            surface.Present(Handle, Bounds, PaintFrame,alpha);
             base.OnShown(e);
         }
 
         private void ResizePin(Rectangle target)
         {
             if (target == Bounds) return;
-            surface.Present(Handle, target, PaintFrame);
+            surface.Present(Handle, target, PaintFrame,alpha);
             UpdateBounds(); // ULW changes the native rectangle without a WinForms layout notification.
         }
 
@@ -79,7 +91,7 @@ namespace FrameCutDesktop
             FlushZoom();
             SelectedPin = selected;
             wheelScale = 0;
-            if (IsHandleCreated) surface.Present(Handle, Bounds, PaintFrame);
+            if (IsHandleCreated) surface.Present(Handle, Bounds, PaintFrame,alpha);
             if (SelectionChanged != null) SelectionChanged(this, EventArgs.Empty);
         }
 
@@ -219,9 +231,12 @@ namespace FrameCutDesktop
         private Bitmap photo;
         private int index;
 
-        internal HistoryViewer(SavedShot[] shots, int index, Rectangle screen)
+        private readonly Action<SavedShot[]> favorite;
+        internal void FavoriteCurrent(){favorite(new[]{shots[index]});}
+        internal HistoryViewer(SavedShot[] shots, int index, Rectangle screen, Action<SavedShot> pin, Action<SavedShot[]> favorite)
         {
             this.shots = shots;
+            this.favorite=favorite;
             this.index = index;
             Text = Words.Pick("一帧截图 · 查看历史", "FrameCut · History");
             Font = Theme.Font(10f);
@@ -241,6 +256,9 @@ namespace FrameCutDesktop
             controls.Controls.Add(previous);
             controls.Controls.Add(position);
             controls.Controls.Add(next);
+            controls.Controls.Add(Theme.Button(Words.Pick("贴到屏幕","Pin to screen"),delegate{var shot=shots[this.index];Close();pin(shot);}));
+            var star=Theme.Button(Words.Pick("收藏","Favorite"),FavoriteCurrent);
+            controls.Controls.Add(star);
             controls.Controls.Add(Theme.Button(Words.Pick("关闭", "Close"), Close));
             Controls.Add(controls);
             LoadCurrent();

@@ -13,7 +13,7 @@ namespace FrameCutDesktop
         private ShortcutMap bindings;
         private bool recording;
 
-        internal SettingsWindow(ShotStorage storage, Func<ShortcutMap, int, string, string, bool, bool, string> apply, Icon icon, ShortcutWindow keyboard)
+        internal SettingsWindow(ShotStorage storage, Func<ShortcutMap, int, string, string, bool, bool, bool, string> apply, Icon icon, ShortcutWindow keyboard)
         {
             this.keyboard = keyboard;
             bindings = storage.Shortcuts.Copy();
@@ -57,6 +57,9 @@ namespace FrameCutDesktop
             var startup = List(options, Words.Pick("登录 Windows 后启动", "Start at Windows sign-in"), new[] { Words.Pick("关闭", "Off"), Words.Pick("启动到托盘", "Start in the notification area"), Words.Pick("以管理员身份启动到托盘", "Start in the notification area as administrator") }, (int)initialMode);
             startup.Enabled = startupError == null;
             AddLabel(options, startupError ?? Words.Pick("管理员模式首次启用时授权一次，自动安装到 Program Files，以后登录直接进托盘。", "Approve once to install in Program Files and start in the tray at sign-in."));
+            var bubble = new CheckBox {AutoSize=true,Checked=storage.ShowBubble,Text=Words.Pick("显示中转站悬浮按钮","Show floating shelf button")};
+            options.Controls.Add(bubble);
+            AddLabel(options,Words.Pick("空闲时收在屏幕侧边，点开可收藏或拖出文件。","Docks at the edge when idle. Click to save or drag items."));
             var smart = new CheckBox { AutoSize = true, Text = Words.Pick("悬停识别窗口和内容区", "Highlight windows and content areas on hover"), Checked = storage.DetectWindows };
             options.Controls.Add(smart);
             AddLabel(options, Words.Pick("按截图键后，单击高亮区域或拖动自由框选。", "After starting a capture, click a highlighted area or drag a custom rectangle."));
@@ -115,7 +118,7 @@ namespace FrameCutDesktop
                 if (problem == null) try {
                     if (startup.Enabled && startup.SelectedIndex != (int)initialMode) Startup.Set((StartupMode)startup.SelectedIndex);
                     problem = apply(bindings, (int)maximum.Value, folder.Text, language.SelectedIndex == 1 ? "en" : "zh",
-                        smart.Checked, circles.Checked);
+                        smart.Checked, circles.Checked, bubble.Checked);
                 } catch (Exception e) { problem = e.Message; }
                 if (problem != null) { MessageBox.Show(this, problem, "FrameCut"); return; }
                 DialogResult = DialogResult.OK;

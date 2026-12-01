@@ -39,7 +39,7 @@ $options = @('/nologo', '/target:winexe', '/platform:anycpu', '/optimize+', '/co
     "/out:$output", "/win32manifest:$manifest", "/win32icon:$icon", "/resource:$icon,FrameCut.ico")
 $options += $references | ForEach-Object { "/reference:$_" }
 if ($CheckInteractions) {
-    $sources = @($sources) + (Join-Path $PSScriptRoot 'tests\InteractionTest.cs')
+    $sources = @($sources) + (Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'tests') -Filter '*.cs' -File).FullName
     $options += @('/target:exe', '/main:InteractionTest', "/reference:$framework\WPF\PresentationCore.dll",
         "/reference:$framework\WPF\PresentationFramework.dll", "/reference:$framework\System.Xaml.dll")
 }

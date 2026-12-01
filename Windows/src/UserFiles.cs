@@ -52,6 +52,33 @@ namespace FrameCutDesktop
             } finally { SaferCloseLevel(level); }
         }
 
+        [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+        private struct StartupInfo {
+            public int size; public string reserved,desktop,title; public uint x,y,cx,cy,cols,rows,fill,flags;
+            public short show,reservedSize;public IntPtr reserved2,input,output,error;
+        }
+        [StructLayout(LayoutKind.Sequential)] private struct ProcessInfo {public IntPtr process,thread;public int pid,tid;}
+        [DllImport("advapi32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+        private static extern bool CreateProcessAsUser(IntPtr token,string app,System.Text.StringBuilder command,IntPtr processAcl,
+            IntPtr threadAcl,bool inherit,uint flags,IntPtr environment,string directory,ref StartupInfo startup,out ProcessInfo created);
+
+        internal static int StartShelf(int parent)
+        {
+            string exe=System.Windows.Forms.Application.ExecutablePath;
+            string args="--shelf "+parent.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            using(var user=WindowsIdentity.GetCurrent()){
+                if(!new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator))
+                    using(var proc=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe,args){UseShellExecute=false}))return proc.Id;
+            }
+            // Only our own UI executable can be started here, with a reduced token and no inherited handles.
+            var startup=new StartupInfo {size=Marshal.SizeOf(typeof(StartupInfo))};
+            ProcessInfo info;
+            if(!CreateProcessAsUser(fileIdentity.Value.Token,exe,new System.Text.StringBuilder("\""+exe+"\" "+args),
+                IntPtr.Zero,IntPtr.Zero,false,0,IntPtr.Zero,System.IO.Path.GetDirectoryName(exe),ref startup,out info))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            CloseHandle(info.thread);CloseHandle(info.process);return info.pid;
+        }
+
         internal static IDisposable Enter()
         {
             using (var current = WindowsIdentity.GetCurrent()) {

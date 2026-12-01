@@ -27,12 +27,14 @@ namespace FrameCutDesktop
         [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr obj);
         [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr dc);
         [DllImport("user32.dll", SetLastError = true)] private static extern bool UpdateLayeredWindow(IntPtr hwnd,
-            IntPtr screen, ref Point destination, ref Size size, IntPtr source, ref Point origin, uint key, IntPtr blend, uint flags);
+            IntPtr screen, ref Point destination, ref Size size, IntPtr source, ref Point origin, uint key, ref Blend blend, uint flags);
 
+        [StructLayout(LayoutKind.Sequential,Pack=1)]
+        private struct Blend {internal byte Operation,Flags,Alpha,Format;}
         private IntPtr dc, bitmap, original;
         private Size capacity;
 
-        internal void Present(IntPtr hwnd, Rectangle bounds, Action<Graphics,Rectangle> paint)
+        internal void Present(IntPtr hwnd, Rectangle bounds, Action<Graphics,Rectangle> paint,byte alpha=255)
         {
             if (bounds.Width <= 0 || bounds.Height <= 0) return;
             EnsureCapacity(bounds.Size);
@@ -42,8 +44,8 @@ namespace FrameCutDesktop
             }
             Point destination = bounds.Location, origin = Point.Empty;
             Size size = bounds.Size;
-            const uint opaque = 4;
-            if (!UpdateLayeredWindow(hwnd,IntPtr.Zero,ref destination,ref size,dc,ref origin,0,IntPtr.Zero,opaque))
+            var blend=new Blend {Alpha=alpha};
+            if (!UpdateLayeredWindow(hwnd,IntPtr.Zero,ref destination,ref size,dc,ref origin,0,ref blend,2))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
         }
 
