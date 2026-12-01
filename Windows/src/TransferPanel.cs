@@ -18,7 +18,7 @@ namespace FrameCutDesktop
         private readonly FlowLayoutPanel targets;
         private readonly Label status;
         private readonly ContextMenuStrip addMenu = new ContextMenuStrip();
-        private readonly FullText preview=new FullText();
+        private readonly FavoritePreview preview=new FavoritePreview();
         private Favorite dragging, shownTarget;
         private DropStrip strip;
         private System.Collections.Generic.List<OpenTarget> currentOptions;
@@ -57,8 +57,8 @@ namespace FrameCutDesktop
                 using(var dlg=new FolderBrowserDialog())if(dlg.ShowDialog(this)==DialogResult.OK)
                     Guard(()=>AddItems(new[]{Favorite.FromPath(dlg.SelectedPath)}));
             });
-            addMenu.Items.Add(Words.Pick("收藏剪贴板文件或文字","Save clipboard files or text"),null,delegate {
-                Guard(()=>AddItems(Favorite.ReadDrop(Clipboard.GetDataObject())));
+            addMenu.Items.Add(Words.Pick("收藏剪贴板内容","Add from clipboard"),null,delegate {
+                Guard(()=>AddItems(storage.Favorites.ReadDrop(Clipboard.GetDataObject())));
             });
             var card=new GlassCard{Dock=DockStyle.Fill,Padding=new Padding(8),Margin=Padding.Empty};card.Controls.Add(content);
             AddList(favorites);AddList(history);
@@ -135,15 +135,14 @@ namespace FrameCutDesktop
         {
             target.AllowDrop=true;
             target.DragEnter+=delegate(object o,DragEventArgs e){
-                bool can=e.Data.GetDataPresent(DataFormats.FileDrop,false)||e.Data.GetDataPresent(DataFormats.UnicodeText,false)||
-                    e.Data.GetDataPresent(DataFormats.Text,false);
+                bool can=FavoriteImages.CanAccept(e.Data);
                 e.Effect=can && (e.AllowedEffect & DragDropEffects.Copy)!=0?DragDropEffects.Copy:DragDropEffects.None;
             };
-            target.DragDrop+=delegate(object o,DragEventArgs e){Guard(()=>AddItems(Favorite.ReadDrop(e.Data)));};
+            target.DragDrop+=delegate(object o,DragEventArgs e){Guard(()=>AddItems(storage.Favorites.ReadDrop(e.Data)));};
         }
         private void AddItems(Favorite[] entries)
         {
-            if(entries.Length==0){status.Text=Words.Pick("请选择文件、文件夹或文字。","Choose files, a folder or text.");return;}
+            if(entries.Length==0){status.Text=Words.Pick("请选择文件、文件夹、图片或文字。","Choose files, a folder, an image or text.");return;}
             storage.Favorites.Change(entries,true);ShowFavorites();
             var target=entries.Last();foreach(ListViewItem i in favorites.Items)if(Item(i).Same(target)){i.Selected=true;i.EnsureVisible();break;}
         }
@@ -154,8 +153,8 @@ namespace FrameCutDesktop
         }
         private void OpenSelected(){
             var item=Selected;if(item==null)return;
-            if(item.Kind==FavoriteKind.Text)FullText.Expand(this,item.Value);
-            else Guard(()=>OpenExisting(item,ShellTargets.For(item,this)[0]));
+            if(item.Kind==FavoriteKind.Text)FavoritePreview.Expand(this,item.Value);
+            else Guard(()=>OpenExisting(item,ShellTargets.DefaultTarget(item)));
         }
         private void DeleteHistory(){
             if(Current!=history||history.SelectedItems.Count==0)return;
@@ -174,7 +173,7 @@ namespace FrameCutDesktop
             if(targets==null)return;
             var list=Current;
             Favorite before=Selected;
-            list.BeginUpdate();
+            list.ResetPreviews();list.BeginUpdate();
             try {
                 list.Items.Clear();
                 if(list==favorites){

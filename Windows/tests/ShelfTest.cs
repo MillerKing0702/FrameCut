@@ -145,7 +145,7 @@ internal static class ShelfTest
         var storage=new ShotStorage(profile,root);
         var favorites=storage.Favorites;
         var data=new DataObject();data.SetData(DataFormats.FileDrop,new[]{file,folder});
-        Favorite[] entries=Favorite.ReadDrop(data);favorites.Change(entries,true);favorites.Change(entries,true);
+        Favorite[] entries=favorites.ReadDrop(data);favorites.Change(entries,true);favorites.Change(entries,true);
         var text=new Favorite(FavoriteKind.Text,"two lines\n第二行");favorites.Change(new[]{text},true);
         var paths=new Favorites(profile).List();
         Check(paths.Count==3 && paths.Any(x=>x.Kind==FavoriteKind.Folder&&x.Value==folder),"files, folder, multiline text, deduplication and persistence");
@@ -174,7 +174,7 @@ internal static class ShelfTest
             source.MouseDown+=delegate(object s,MouseEventArgs e){if(e.Button==MouseButtons.Left)source.DoDragDrop(payload,DragDropEffects.Copy);};
             string received=null;bool accepts=true;
             source.DragEnter+=delegate(object s,DragEventArgs e){e.Effect=accepts?DragDropEffects.Copy:DragDropEffects.None;};
-            source.DragDrop+=delegate(object s,DragEventArgs e){received=Favorite.ReadDrop(e.Data)[0].Value;};
+            source.DragDrop+=delegate(object s,DragEventArgs e){received=favorites.ReadDrop(e.Data)[0].Value;};
             Point target=source.PointToScreen(new Point(80,20));
             Drag(target,list.PointToScreen(new Point(65,90)));
             Check(favorites.List().Any(f=>f.Value=="actual OLE shelf text"),"real OLE drop into favorites");
@@ -185,6 +185,18 @@ internal static class ShelfTest
             accepts=false;received=null;Drag(start,target);
             Check(received==null && favorites.List().Any(f=>f.Value==file),"rejected drop leaves the favorite and original intact");
             DropOnBottom(panel,list,"actual OLE shelf text");
+            // Browser-style transfer: the source offers only a Unicode data URI, then the same item is dragged back out.
+            using(var icon=new Bitmap(33,23))using(var bytes=new MemoryStream()){
+                using(var g=Graphics.FromImage(icon))g.Clear(Color.Coral);
+                icon.Save(bytes,System.Drawing.Imaging.ImageFormat.Png);byte[] originalImage=bytes.ToArray();
+                payload=new DataObject();payload.SetText("data:image/png;base64,"+Convert.ToBase64String(originalImage));
+                Drag(target,list.PointToScreen(new Point(65,40)));
+                var imageRow=list.Items.Cast<ListViewItem>().First(i=>((Favorite)i.Tag).IsImage &&
+                    Path.GetDirectoryName(((Favorite)i.Tag).Value)==Path.Combine(profile,"FavoriteImages"));
+                imageRow.EnsureVisible();accepts=true;received=null;
+                Drag(list.PointToScreen(new Point(45,imageRow.Bounds.Top+imageRow.Bounds.Height/2)),target);
+                Check(received!=null && File.ReadAllBytes(received).SequenceEqual(originalImage),"browser image OLE in, original PNG file out");
+            }
             favorites.Change(new[]{Favorite.FromPath(file)},false);
             Check(File.Exists(file),"unfavorite preserves original file");
         }

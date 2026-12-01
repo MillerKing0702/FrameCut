@@ -57,22 +57,41 @@ namespace FrameCutDesktop
             } finally {Marshal.ReleaseComObject(item);}
         }
 
+        [DllImport("shell32.dll",CharSet=CharSet.Unicode,PreserveSig=false)]
+        private static extern void SHParseDisplayName(string name,IntPtr bindContext,out IntPtr item,uint mask,out uint attributes);
+        [DllImport("shell32.dll",PreserveSig=false)]
+        private static extern void SHOpenFolderAndSelectItems(IntPtr item,uint count,IntPtr children,uint flags);
+
+        private static void Explore(Favorite item) {
+            if(item.Kind==FavoriteKind.Folder) {
+                Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),
+                    "\""+Path.Combine(item.Value,".")+"\""){UseShellExecute=false});
+                return;
+            }
+            IntPtr pidl;uint attributes;
+            SHParseDisplayName(item.Value,IntPtr.Zero,out pidl,0,out attributes);
+            try{SHOpenFolderAndSelectItems(pidl,0,IntPtr.Zero,0);}
+            finally{Marshal.FreeCoTaskMem(pidl);}
+        }
+
+        internal static OpenTarget DefaultTarget(Favorite entry) {
+            if(entry.Kind==FavoriteKind.Folder)
+                return new OpenTarget(Words.Pick("文件资源管理器","File Explorer"),()=>Explore(entry));
+            return new OpenTarget(Words.Pick("默认应用","Default app"),()=>Process.Start(new ProcessStartInfo(entry.Value){UseShellExecute=true}));
+        }
+
         internal static List<OpenTarget> For(Favorite entry,Form owner)
         {
             var result=new List<OpenTarget>();
             string value=entry.Value;
             if(entry.Kind==FavoriteKind.Text) {
                 result.Add(new OpenTarget(Words.Pick("复制文本","Copy text"),()=>Clipboard.SetText(value)));
-                result.Add(new OpenTarget(Words.Pick("查看全文","View text"),()=>FullText.Expand(owner,value)));
+                result.Add(new OpenTarget(Words.Pick("查看全文","View text"),()=>FavoritePreview.Expand(owner,value)));
                 return result;
             }
-            if(entry.Kind==FavoriteKind.Folder) {
-                result.Add(new OpenTarget(Words.Pick("文件资源管理器","File Explorer"),()=>Process.Start(
-                    new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),
-                        "\""+Path.Combine(value,".")+"\""){UseShellExecute=false})));
-                return result;
-            }
-            result.Add(new OpenTarget(Words.Pick("默认应用","Default app"),()=>Process.Start(new ProcessStartInfo(value){UseShellExecute=true})));
+            result.Add(new OpenTarget(Words.Pick("文件资源管理器","File Explorer"),()=>Explore(entry)));
+            if(entry.Kind==FavoriteKind.Folder)return result;
+            result.Add(DefaultTarget(entry));
             string ext=Path.GetExtension(value);
             IHandlers apps;
             if(!string.IsNullOrEmpty(ext) && SHAssocEnumHandlers(ext,1,out apps)>=0 && apps!=null) {

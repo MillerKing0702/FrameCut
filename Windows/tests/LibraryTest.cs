@@ -76,8 +76,8 @@ internal static class LibraryTest
             Check(favPage.Visible&&!gallery.Visible&&favPage.Total==3,"favorites replaces history in the same home window");
             var list=Field<ShelfList>(favPage,"list");
             list.Items[0].Selected=true;Pump(60);
-            var body=Field<TextBox>(Field<FullText>(favPage,"preview"),"body");
-            Check(body.Visible&&body.WordWrap&&body.Text==FullText.WindowsLines(original),"wrapped inline home preview retains every line");
+            var body=Field<TextBox>(Field<FavoritePreview>(favPage,"preview"),"body");
+            Check(body.Visible&&body.WordWrap&&body.Text==FavoritePreview.WindowsLines(original),"wrapped inline home preview retains every line");
             body.Select(body.TextLength,0);body.ScrollToCaret();Check(body.GetCharIndexFromPosition(new Point(4,body.Height-2))>=body.Text.IndexOf("END-"),"last line can scroll into view");
             body.Select(0,0);body.ScrollToCaret();Picture(home,"favorites");
             ((Button)nav.Controls[0]).PerformClick();
@@ -89,7 +89,7 @@ internal static class LibraryTest
             summon();panel.Close();Check(!panel.Visible&&!panel.IsDisposed,"close preserves shelf host");
             summon();panel.WindowState=FormWindowState.Minimized;summon();
             var picks=Field<ShelfList>(panel,"favorites");picks.Items[0].Selected=true;Pump(60);
-            Check(Field<TextBox>(Field<FullText>(panel,"preview"),"body").Text==FullText.WindowsLines(original),"shelf inline preview preserves full text");
+            Check(Field<TextBox>(Field<FavoritePreview>(panel,"preview"),"body").Text==FavoritePreview.WindowsLines(original),"shelf inline preview preserves full text");
             Picture(panel,"shelf");
             typeof(FrameCutApp).GetMethod("CaptureNow",Private).Invoke(app,null);Pump(40);
             Check(!bubble.Visible&&!panel.Visible,"capture hides both shelf surfaces");

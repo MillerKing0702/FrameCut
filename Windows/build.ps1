@@ -14,6 +14,8 @@ $references = @(
     (Join-Path $framework 'System.Windows.Forms.dll'),
     (Join-Path $framework 'System.Drawing.dll'),
     (Join-Path $framework 'WPF\WindowsBase.dll'),
+    (Join-Path $framework 'WPF\PresentationCore.dll'),
+    (Join-Path $framework 'System.Xaml.dll'),
     (Join-Path $framework 'WPF\UIAutomationTypes.dll'),
     (Join-Path $framework 'WPF\UIAutomationClient.dll'),
     (Join-Path $framework 'System.Runtime.WindowsRuntime.dll'),
@@ -40,8 +42,8 @@ $options = @('/nologo', '/target:winexe', '/platform:anycpu', '/optimize+', '/co
 $options += $references | ForEach-Object { "/reference:$_" }
 if ($CheckInteractions) {
     $sources = @($sources) + (Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'tests') -Filter '*.cs' -File).FullName
-    $options += @('/target:exe', '/main:InteractionTest', "/reference:$framework\WPF\PresentationCore.dll",
-        "/reference:$framework\WPF\PresentationFramework.dll", "/reference:$framework\System.Xaml.dll")
+    $options += @('/target:exe', '/main:InteractionTest',
+        "/reference:$framework\WPF\PresentationFramework.dll")
 }
 & $compiler @options @sources
 if ($LASTEXITCODE -ne 0) { throw "Compilation failed with exit code $LASTEXITCODE" }

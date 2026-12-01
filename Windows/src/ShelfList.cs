@@ -9,14 +9,15 @@ using System.Windows.Forms;
 
 namespace FrameCutDesktop
 {
-    // Decode only FrameCut history previews, only while their rows are on screen, one at a time.
+    // Decode visible image favorites and history previews, one at a time.
     internal sealed class ShelfList : ListView
     {
         private readonly ImageList icons=new ImageList {ImageSize=new Size(48,36),ColorDepth=ColorDepth.Depth32Bit};
         private readonly Dictionary<string,int> badges=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string,int> previews=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string,Bitmap> previews=new Dictionary<string,Bitmap>(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> failed=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private bool loading,posted;
+        private int generation;
         internal ShelfList(){SmallImageList=icons;DoubleBuffered=true;}
 
         internal void StyleCards(){
@@ -50,8 +51,12 @@ namespace FrameCutDesktop
                 Glass.SelectionLight,Glass.SelectionShade,Glass.SelectionRim);
             int x=r.Left+gap, y=r.Top+(r.Height-iconSize)/2;
             var f=e.Item.Tag as Favorite;
-            if(e.Item.Tag is SavedShot && e.Item.ImageIndex>=0 && e.Item.ImageIndex<icons.Images.Count)
-                icons.Draw(g,x,y,iconSize,iconSize,e.Item.ImageIndex);
+            string previewPath=ImagePath(e.Item);
+            Bitmap thumbnail;
+            if(previewPath!=null && previews.TryGetValue(previewPath,out thumbnail)){
+                g.InterpolationMode=InterpolationMode.HighQualityBilinear;
+                g.DrawImage(thumbnail,Theme.Fit(thumbnail.Size,new Rectangle(x,y,iconSize,iconSize)));
+            }
             else{
                 string kind=f==null?"PNG":f.Kind==FavoriteKind.Text?"Aa":f.Kind==FavoriteKind.Folder?"▱":Path.GetExtension(f.Value).TrimStart('.').ToUpperInvariant();
                 if(kind.Length>4)kind=kind.Substring(0,4);
@@ -94,38 +99,45 @@ namespace FrameCutDesktop
             }
         }
 
+        private static string ImagePath(ListViewItem row) {
+            var shot=row.Tag as SavedShot;if(shot!=null)return shot.Path;
+            var f=row.Tag as Favorite;
+            return f!=null && f.IsImage ? f.Value : null;
+        }
+
+        internal void ResetPreviews() {
+            generation++;
+            foreach(var image in previews.Values)image.Dispose();
+            previews.Clear();failed.Clear();
+        }
+
         private async void LoadVisible(){
             posted=false;
             if(loading||IsDisposed||!Visible||TopItem==null)return;
             int first=TopItem.Index, last=Math.Min(Items.Count,first+ClientSize.Height/Math.Max(1,TopItem.Bounds.Height)+2);
             for(int i=first;i<last;i++){
-                var row=Items[i];var shot=row.Tag as SavedShot;
-                if(shot==null || failed.Contains(shot.Path))continue;
-                int index;
-                if(previews.TryGetValue(shot.Path,out index)){
-                    if(row.ImageIndex!=index)row.ImageIndex=index;
-                    continue;
-                }
+                var row=Items[i];string path=ImagePath(row);
+                if(path==null || failed.Contains(path))continue;
+                if(previews.ContainsKey(path))continue;
                 loading=true;
+                int request=generation;
                 try{
-                    using(var thumb=await Task.Run(()=>ShotStorage.Thumbnail(shot.Path,new Size(48,36)))){
-                        if(IsDisposed||row.ListView!=this)return;
-                        if(previews.Count>=120){
-                            // ImageList indices are shared by visible items. Clear rows before reclaiming them.
-                            foreach(ListViewItem item in Items)item.ImageIndex=-1;
-                            icons.Images.Clear();badges.Clear();previews.Clear();
-                        }
-                        using(var centered=new Bitmap(48,36)){
-                            using(var g=Graphics.FromImage(centered))g.DrawImageUnscaled(thumb,(48-thumb.Width)/2,(36-thumb.Height)/2);
-                            index=icons.Images.Count;icons.Images.Add(new Bitmap(centered));
-                        }
-                        previews[shot.Path]=index;row.ImageIndex=index;
+                    var thumb=await Task.Run(()=>FavoriteImages.Preview(path,new Size(64,64)));
+                    if(IsDisposed || request!=generation || row.ListView!=this){thumb.Dispose();return;}
+                    if(previews.Count>=120){
+                        var firstKey=previews.Keys.First();
+                        previews[firstKey].Dispose();
+                        previews.Remove(firstKey);
                     }
-                }catch(Exception){failed.Add(shot.Path);}
+                    previews[path]=thumb;
+                }catch(Exception){if(request==generation)failed.Add(path);}
                 finally{loading=false;if(!IsDisposed)Invalidate();}
                 return;
             }
         }
-        protected override void Dispose(bool disposing){base.Dispose(disposing);if(disposing)icons.Dispose();}
+        protected override void Dispose(bool disposing){
+            base.Dispose(disposing);
+            if(disposing){foreach(var image in previews.Values)image.Dispose();previews.Clear();icons.Dispose();}
+        }
     }
 }
