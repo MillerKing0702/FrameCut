@@ -33,10 +33,11 @@ final class PinWindow extends View {
     private int vertical;
     private int pointer = MotionEvent.INVALID_POINTER_ID;
     private int number;
-    private boolean dragged;
+    private boolean dragged,scaling;
+    private final android.view.ScaleGestureDetector pinch;
 
     PinWindow(Context context, Bitmap image, WindowManager windows, WindowManager.LayoutParams position,
-              Supplier<Rect> workspace, int slot) {
+              Supplier<Rect> workspace, int slot,Rect original) {
         super(context);
         this.image = image;
         this.windows = windows;
@@ -56,8 +57,28 @@ final class PinWindow extends View {
         int offset = Ui.dp(context, 20) * slot;
         position.x = Math.min(area.right - position.width, area.left + offset);
         position.y = Math.min(area.bottom - position.height, area.top + Ui.dp(context, 42) + offset);
+        if(original!=null&&area.contains(original)){position.width=original.width();position.height=original.height();position.x=original.left;position.y=original.top;}
+        pinch=new android.view.ScaleGestureDetector(context,new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener(){
+            @Override public boolean onScaleBegin(android.view.ScaleGestureDetector d){scaling=true;dragged=true;pointer=MotionEvent.INVALID_POINTER_ID;return true;}
+            @Override public boolean onScale(android.view.ScaleGestureDetector d){
+                Rect a=workspace.get();float factor=d.getScaleFactor();
+                float max=Math.min((a.width()*.94f)/position.width,(a.height()*.94f)/position.height);
+                float min=Math.min(max,Math.min(1,Ui.dp(context,46)/(float)Math.max(position.width,position.height)));
+                if(factor>1&&max<=1)return true;factor=Math.max(min,Math.min(max,factor));
+                int oldW=position.width,oldH=position.height;
+                position.width=Math.max(1,Math.round(oldW*factor));position.height=Math.max(1,Math.round(oldH*factor));
+                position.x=Math.round(CropCanvas.clamp(position.x+d.getFocusX()*(1-factor),a.left,a.right-position.width));
+                position.y=Math.round(CropCanvas.clamp(position.y+d.getFocusY()*(1-factor),a.top,a.bottom-position.height));
+                windows.updateViewLayout(PinWindow.this,position);return true;
+            }
+        });
     }
 
+    private float opacity=1;private boolean through;
+    void cycleAlpha(){opacity=opacity==1?.75f:opacity==.75f?.5f:opacity==.5f?.3f:1;position.alpha=through?Math.min(position.alpha,opacity):opacity;windows.updateViewLayout(this,position);}
+    void passThrough(boolean enable,int count){through=enable;if(enable)position.flags|=WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        else position.flags&=~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        position.alpha=enable?Math.min(opacity,(float)(1-Math.pow(.25,1.0/Math.max(1,count)))):opacity;windows.updateViewLayout(this,position);}
     void setNumber(int number) {
         this.number = number;
         updateDescription();
@@ -70,8 +91,8 @@ final class PinWindow extends View {
     }
 
     private void updateDescription() {
-        setContentDescription("贴图 " + number
-                + (isSelected() ? "，已选中，点按取消选中" : "，点按选中，拖动移动，四角缩放"));
+        setContentDescription(L.pick("贴图 ","Pin ") + number
+                + (isSelected() ? L.pick("，已选中，点按取消选中",", selected; tap to deselect") : L.pick("，点按选中，拖动移动，四角缩放",", tap to select, drag to move or resize at a corner")));
     }
 
     void attach() {
@@ -134,6 +155,8 @@ final class PinWindow extends View {
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
+        if(event.getActionMasked()==MotionEvent.ACTION_DOWN)scaling=false;
+        pinch.onTouchEvent(event);if(scaling)return true;
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 pointer = event.getPointerId(0);

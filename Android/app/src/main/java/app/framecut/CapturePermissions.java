@@ -117,7 +117,7 @@ final class CapturePermissions {
         } catch (RuntimeException e) {
             waiting = 0;
             Log.w("FrameCut", "Cannot open permission screen", e);
-            toast("无法打开该权限的系统页面");
+            toast(L.pick("无法打开该权限的系统页面","Could not open system permissions"));
             return false;
         }
     }
@@ -154,7 +154,7 @@ final class CapturePermissions {
             activity.startForegroundService(new Intent(activity, CaptureService.class).putExtra(CaptureService.CONSENT, consent));
         } catch (RuntimeException e) {
             Log.w("FrameCut", "Cannot enable floating tool", e);
-            toast("无法开启悬浮工具，请重试");
+            toast(L.pick("无法开启悬浮工具，请重试","Could not start floating tools. Try again."));
         }
     }
 
@@ -164,9 +164,9 @@ final class CapturePermissions {
         int padding = Ui.dp(activity, 20);
         rows.setPadding(padding, Ui.dp(activity, 5), padding, Ui.dp(activity, 12));
         scroll.addView(rows);
-        panel = new AlertDialog.Builder(activity).setTitle("权限与后台")
-                .setView(scroll).setNegativeButton("关闭", null)
-                .setPositiveButton("一键申请", (dialog, which) -> requestAll()).create();
+        panel = new AlertDialog.Builder(activity).setTitle(L.pick("权限与后台","Permissions and background"))
+                .setView(scroll).setNegativeButton(L.pick("关闭","Close"), null)
+                .setPositiveButton(L.pick("一键申请","Grant permissions"), (dialog, which) -> requestAll()).create();
         panel.show();
         refreshPanel();
     }
@@ -174,19 +174,19 @@ final class CapturePermissions {
     void refreshPanel() {
         if (panel == null || !panel.isShowing()) return;
         rows.removeAllViews();
-        addRow("悬浮窗", granted(OVERLAY) ? "已允许" : "未允许", "管理",
+        addRow(L.pick("悬浮窗","Overlay"), granted(OVERLAY) ? L.pick("已允许","Allowed") : L.pick("未允许","Not allowed"), L.pick("管理","Manage"),
                 () -> openSetting(appSetting(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)));
-        addRow("屏幕捕获", granted(PROJECTION) ? "本次已授权" : "未授权", granted(PROJECTION) ? "结束授权" : "授权",
+        addRow(L.pick("屏幕捕获","Screen capture"), granted(PROJECTION) ? L.pick("本次已授权","Authorized this session") : L.pick("未授权","Not authorized"), granted(PROJECTION) ? L.pick("结束授权","End session") : L.pick("授权","Allow"),
                 this::manageProjection);
-        addRow("通知", granted(NOTIFICATIONS) ? "已允许" : "未允许", "管理",
+        addRow(L.pick("通知","Notifications"), granted(NOTIFICATIONS) ? L.pick("已允许","Allowed") : L.pick("未允许","Not allowed"), L.pick("管理","Manage"),
                 () -> openSetting(notificationSettings()));
-        addRow("后台驻留", granted(BATTERY) ? "已允许 · 锁屏待机" : "未允许 · 离开应用即停止", "管理",
+        addRow(L.pick("后台驻留","Run in background"), granted(BATTERY) ? L.pick("已允许 · 锁屏待机","Allowed · paused on lock") : L.pick("未允许 · 离开应用即停止","Not allowed · stops outside the app"), L.pick("管理","Manage"),
                 () -> {
                     if (granted(BATTERY)) openSetting(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
                     else if (waiting == 0) request(BATTERY);
                 });
         if ("vivo".equalsIgnoreCase(Build.MANUFACTURER) || "iqoo".equalsIgnoreCase(Build.BRAND)) {
-            addRow("OriginOS 后台设置", "在系统应用详情中管理", "打开",
+            addRow(L.pick("OriginOS 后台设置","OriginOS background settings"), L.pick("在系统应用详情中管理","Manage in system app settings"), L.pick("打开","Open"),
                     () -> openSetting(appSetting(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)));
         }
     }
@@ -231,7 +231,7 @@ final class CapturePermissions {
         try {
             activity.startActivity(intent);
         } catch (RuntimeException e) {
-            toast("请在系统应用设置中管理该权限");
+            toast(L.pick("请在系统应用设置中管理该权限","Manage this permission in system settings"));
         }
     }
 

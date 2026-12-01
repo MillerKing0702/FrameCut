@@ -10,6 +10,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -56,6 +57,38 @@ public final class CaptureService extends Service {
     static final String RETURN_FROM_CONSENT = "app.framecut.RETURN_FROM_CONSENT";
     static final String END_PROJECTION = "app.framecut.END_PROJECTION";
     static final String RESTORE_FLOATING = "app.framecut.RESTORE_FLOATING";
+    private static final String EDIT_URI="app.framecut.EDIT_URI", TOOL="app.framecut.TOOL", PIN_URI="app.framecut.PIN_URI", STOP_RECORD="app.framecut.STOP_RECORD";
+    private MobileShelf shelf;
+    private LinearLayout dropRail;
+    private Library.Item draggingItem;
+    private WindowManager.LayoutParams shelfParams;
+    private MobileRecording recorder;
+    private android.widget.TextView recordStop;
+    private boolean startingRecord,pinsHidden,shutdownAfterRecording;
+    private String mode="snap";
+    private final SharedPreferences.OnSharedPreferenceChangeListener settingChange=(p,k)->mainSettings(k);
+    private void mainSettings(String k){main.post(()->{
+        if(!running)return;
+        if(screenBlocked || !canShowOnScreen() || !Library.prefs(this).getBoolean("shelf",true))closeShelf();
+        if(shelf!=null){fitShelf();shelf.refresh();}
+        if("tuck".equals(k)&&bubble!=null&&!Library.prefs(this).getBoolean("tuck",true)&&bubbleDocked)slideBubble(false);
+        refreshBubbleLabel();scheduleBubbleDock();
+    });}
+    static void tool(Context c,String name){
+        if(!Settings.canDrawOverlays(c)){Library.toast(c,L.pick("请先开启悬浮窗权限","Allow overlays first"));return;}
+        Intent i=new Intent(c,CaptureService.class).setAction(TOOL).putExtra("tool",name);
+        try{if(isRunning())c.startService(i);else c.startForegroundService(i);}catch(RuntimeException e){Library.toast(c,L.pick("请在一帧截图首页开启悬浮工具","Enable floating tools from FrameCut Home"));}
+    }
+    static void editItem(Context c,Library.Item item){
+        if(!Settings.canDrawOverlays(c)){Library.toast(c,L.pick("请先开启悬浮窗权限","Allow overlays first"));return;}
+        Intent i=new Intent(c,CaptureService.class).setAction(EDIT_URI).putExtra("uri",item.value);
+        try{if(isRunning())c.startService(i);else c.startForegroundService(i);}catch(RuntimeException e){Library.toast(c,L.pick("请先打开一帧截图授权","Open FrameCut to grant permission"));}
+    }
+    static void pinItem(Context c,Library.Item item){
+        if(!Settings.canDrawOverlays(c)){Library.toast(c,L.pick("请先开启悬浮窗权限","Allow overlays first"));return;}
+        Intent i=new Intent(c,CaptureService.class).setAction(PIN_URI).putExtra("uri",item.value);
+        try{if(isRunning())c.startService(i);else c.startForegroundService(i);}catch(RuntimeException e){Library.toast(c,L.pick("请先打开一帧截图授权","Open FrameCut to grant permission"));}
+    }
     private static final String STOP = "app.framecut.STOP_CAPTURE";
     private static final String CHANNEL = "capture";
     private static final String TAG = "FrameCut";
@@ -119,6 +152,9 @@ public final class CaptureService extends Service {
         }
     };
 
+    private static boolean recordingNow;
+    static boolean isRecording(){return recordingNow;}
+    static void stopFromActivity(Context c){c.startService(new Intent(c,CaptureService.class).setAction(STOP_RECORD));}
     static boolean isRunning() {
         return running;
     }
@@ -130,11 +166,13 @@ public final class CaptureService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? null : intent.getAction();
+        if(STOP.equals(action)&&recorder!=null){shutdownAfterRecording=true;stopRegion();return START_NOT_STICKY;}
         if (STOP.equals(action) || !Settings.canDrawOverlays(this)
                 || (intent == null && !CapturePermissions.allowsBackground(this))) {
             shutDown();
             return START_NOT_STICKY;
         }
+        if(STOP_RECORD.equals(action)){if(!running){stopSelf(startId);return START_NOT_STICKY;}if(recorder!=null)recorder.stop();return restartMode();}
         if (END_PROJECTION.equals(action) || RESTORE_FLOATING.equals(action)) {
             if (!running) {
                 stopSelf(startId);
@@ -155,11 +193,29 @@ public final class CaptureService extends Service {
             if (!running) startFloating();
         } catch (RuntimeException e) {
             Log.e(TAG, "Cannot start floating service", e);
-            toast("无法开启悬浮截图");
+            toast(L.pick("无法开启悬浮截图","Could not start floating capture"));
             shutDown();
             return START_NOT_STICKY;
         }
         if (!running) return START_NOT_STICKY;
+        if(TOOL.equals(action)){performTool(intent.getStringExtra("tool"));return restartMode();}
+        if(EDIT_URI.equals(action)){
+            String source=intent.getStringExtra("uri");if(source==null||recorder!=null||editor!=null||screenBlocked)return restartMode();
+            android.net.Uri uri=android.net.Uri.parse(source);if(!"content".equals(uri.getScheme()))return restartMode();
+            Shots.IMAGE_READS.execute(()->{try{
+                android.graphics.ImageDecoder.Source image=android.graphics.ImageDecoder.createSource(getContentResolver(),uri);
+                Bitmap bitmap=android.graphics.ImageDecoder.decodeBitmap(image,(decoder,info,x)->{
+                    decoder.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);int w=info.getSize().getWidth(),h=info.getSize().getHeight();
+                    if((long)w*h>12000000)throw new IllegalArgumentException(L.pick("图片过大","Image too large"));
+                });
+                main.post(()->{if(running&&!screenBlocked&&canShowOnScreen()&&editor==null&&recorder==null&&!opening){
+                    closeShelf();removeBubble();setPinsVisible(false);mode="import";showEditor(bitmap);if(editor!=null)editor.selectAll();
+                }else bitmap.recycle();});
+            }catch(Exception|OutOfMemoryError ex){main.post(()->toast(L.pick("无法读取此图片，请检查原图和权限","Cannot read image. Check the original and access permissions.")));}});return restartMode();
+        }
+        if(PIN_URI.equals(action)){
+            String uri=intent.getStringExtra("uri");if(uri!=null)loadPin(android.net.Uri.parse(uri));return restartMode();
+        }
         Intent consent = intent == null ? null : Build.VERSION.SDK_INT >= 33
                 ? intent.getParcelableExtra(CONSENT, Intent.class) : intent.getParcelableExtra(CONSENT);
         if (consent != null && !authorized && !screenBlocked && !startProjection(consent)) return restartMode();
@@ -195,6 +251,7 @@ public final class CaptureService extends Service {
         screenBlocked = !canShowOnScreen();
         backgroundAllowed = CapturePermissions.allowsBackground(this);
         running = true;
+        Library.prefs(this).registerOnSharedPreferenceChangeListener(settingChange);
         if (getSystemService(PowerManager.class).isInteractive()) checkAfterWake();
         Shots.announce(this);
     }
@@ -206,7 +263,7 @@ public final class CaptureService extends Service {
 
     private void suspendForLock() {
         main.removeCallbacks(resumeScreen);
-        screenBlocked = true;
+        screenBlocked = true;closeShelf();stopRegion();mode="snap";
         if (!CapturePermissions.allowsBackground(this)) {
             shutDown();
             return;
@@ -257,7 +314,7 @@ public final class CaptureService extends Service {
             return true;
         } catch (RuntimeException e) {
             Log.w(TAG, "Cannot start capture session", e);
-            toast("截图授权未能启动，请再试一次");
+            toast(L.pick("截图授权未能启动，请再试一次","Capture permission could not start. Try again."));
             endProjection();
             return false;
         }
@@ -270,6 +327,7 @@ public final class CaptureService extends Service {
     }
 
     private void endProjection() {
+        closeShelf();stopRegion();mode="snap";
         cancelPendingFrame();
         removeEditor();
         releaseProjection();
@@ -305,7 +363,7 @@ public final class CaptureService extends Service {
 
     private Notification notification(boolean projecting) {
         NotificationManager manager = getSystemService(NotificationManager.class);
-        NotificationChannel channel = new NotificationChannel(CHANNEL, "悬浮截图", NotificationManager.IMPORTANCE_LOW);
+        NotificationChannel channel = new NotificationChannel(CHANNEL, L.pick("悬浮截图","Floating capture"), NotificationManager.IMPORTANCE_LOW);
         channel.setShowBadge(false);
         manager.createNotificationChannel(channel);
         PendingIntent open = PendingIntent.getActivity(this, 1,
@@ -313,16 +371,19 @@ public final class CaptureService extends Service {
                 PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop = PendingIntent.getService(this, 2,
                 new Intent(this, CaptureService.class).setAction(STOP), PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Builder(this, CHANNEL)
+        Notification.Builder note=new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_capture)
-                .setContentTitle("一帧截图已开启")
-                .setContentText(projecting ? "点悬浮按钮定格截图" : "悬浮按钮就绪，截图时可授权")
+                .setContentTitle(recorder==null?L.pick("一帧截图已开启","FrameCut is active"):L.pick("一帧截图 · 正在录制","FrameCut · Recording"))
+                .setContentText(recorder!=null?L.pick("点「停止录制」保存文件","Tap Stop recording to save"):projecting?L.pick("悬浮截图和中转站已就绪","Capture tools are ready"):L.pick("截图时将请求系统授权","System consent will be requested for capture"))
                 .setContentIntent(open)
                 .setCategory(Notification.CATEGORY_SERVICE)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
-                .addAction(new Notification.Action.Builder(null, "关闭悬浮工具", stop).build())
-                .build();
+                .addAction(new Notification.Action.Builder(null, L.pick("关闭悬浮工具","Stop floating tools"), stop).build())
+                ;
+        if(recorder!=null)note.addAction(new Notification.Action.Builder(null,L.pick("停止录制","Stop recording"),PendingIntent.getService(this,3,
+            new Intent(this,CaptureService.class).setAction(STOP_RECORD),PendingIntent.FLAG_IMMUTABLE)).build());
+        return note.build();
     }
 
     private Rect screenBounds() {
@@ -351,7 +412,7 @@ public final class CaptureService extends Service {
     }
 
     private void showBubble() {
-        if (!running || screenBlocked || bubble != null || editor != null || opening) return;
+        if (!running || screenBlocked || bubble != null || editor != null || opening || recorder!=null||startingRecord) return;
         ImageButton button = new ImageButton(overlayContext);
         button.setBackground(null);
         button.setImageResource(R.drawable.ic_floating_capture);
@@ -360,15 +421,15 @@ public final class CaptureService extends Service {
         button.setPadding(0, 0, 0, 0);
         button.setFocusable(true);
         button.setOnClickListener(v -> {
-            if (bubbleDocked) {
-                slideBubble(false);
-                scheduleBubbleDock();
-                return;
-            }
-            if (bubbleAnimation != null && bubbleAnimation.isRunning()) bubbleAnimation.end();
-            if (bubbleParams.width < bubbleSize() || bubble.getAlpha() < 1f) restoreBubblePosition();
-            if (pins.isEmpty()) beginCapture();
-            else showBubbleMenu();
+            boolean docked=bubbleDocked;
+            if(docked)slideBubble(false);
+            if(bubbleAnimation!=null&&bubbleAnimation.isRunning())bubbleAnimation.end();
+            if(bubbleParams.width<bubbleSize()||bubble.getAlpha()<1f)restoreBubblePosition();
+            if(shelf!=null){performTool("snap");return;}
+            if(shelfEnabled() && Library.prefs(this).getBoolean("shelfFirst",true)){openShelf();return;}
+            if(docked){scheduleBubbleDock();return;}
+            if(shelfEnabled()){performTool("snap");return;}
+            if(pins.isEmpty())performTool("snap");else showBubbleMenu();
         });
         button.setOnTouchListener(new BubbleDrag());
         bubbleDocked = false;
@@ -383,20 +444,20 @@ public final class CaptureService extends Service {
             scheduleBubbleDock();
         } catch (RuntimeException e) {
             Log.w(TAG, "Cannot show capture button", e);
-            toast("无法显示悬浮按钮，请检查悬浮窗权限");
+            toast(L.pick("无法显示悬浮按钮，请检查悬浮窗权限","Cannot display edge button. Check overlay permission."));
             shutDown();
         }
     }
 
     private void scheduleBubbleDock() {
         main.removeCallbacks(dockBubble);
-        if (bubble != null && !bubbleDocked && !draggingBubble && bubbleMenu == null) {
+        if (bubble != null && !bubbleDocked && !draggingBubble && bubbleMenu == null && shelf==null && Library.prefs(this).getBoolean("tuck",true)) {
             main.postDelayed(dockBubble, BUBBLE_IDLE_MS);
         }
     }
 
     private void dockBubbleIfIdle() {
-        if (bubble == null || bubbleDocked || draggingBubble || bubbleMenu != null) return;
+        if (bubble == null || bubbleDocked || draggingBubble || bubbleMenu != null || shelf!=null || !Library.prefs(this).getBoolean("tuck",true)) return;
         slideBubble(true);
     }
 
@@ -507,7 +568,8 @@ public final class CaptureService extends Service {
     }
 
     private void beginCapture() {
-        if (!running || screenBlocked || opening || editor != null || awaitingConsent || !canShowOnScreen()) return;
+        if (!running || screenBlocked || opening || editor != null || awaitingConsent || recorder!=null||startingRecord || !canShowOnScreen()) return;
+        closeShelf();
         if (frames == null) {
             requestConsent();
             return;
@@ -519,9 +581,138 @@ public final class CaptureService extends Service {
         main.postDelayed(requestFrame, 70);
     }
 
+    private boolean shelfEnabled(){return Library.prefs(this).getBoolean("shelf",true);}
+    private void closeShelf(){
+        dismissRail();
+        if(shelf==null)return;try{windows.removeViewImmediate(shelf);}catch(IllegalArgumentException ignored){}shelf=null;
+        refreshBubbleLabel();scheduleBubbleDock();
+    }
+    private void fitShelf(){
+        if(shelf==null)return;Rect a=overlayWorkspace();SharedPreferences p=Library.prefs(this);
+        shelfParams.width=Math.min(a.width(),Ui.dp(overlayContext,Math.max(220,Math.min(620,p.getInt("shelfW",320)))));
+        shelfParams.height=Math.min(a.height(),Ui.dp(overlayContext,Math.max(250,Math.min(760,p.getInt("shelfH",370)))));
+        shelfParams.x=(int)CropCanvas.clamp(shelfParams.x,a.left,a.right-shelfParams.width);
+        shelfParams.y=(int)CropCanvas.clamp(shelfParams.y,a.top,a.bottom-shelfParams.height);
+        if(shelf.isAttachedToWindow())windows.updateViewLayout(shelf,shelfParams);
+    }
+    private void openShelf(){
+        if(!shelfEnabled()||!running||screenBlocked||!canShowOnScreen()||shelf!=null||recorder!=null||opening||editor!=null)return;
+        dismissMenu();main.removeCallbacks(dockBubble);
+        shelfParams=layout(1,1,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
+        shelf=new MobileShelf(overlayContext,new MobileShelf.Actions(){
+            public void close(){closeShelf();}
+            public boolean drag(View source,Library.Item item){return dragFromShelf(source,item);}
+            public void tool(String name){performTool(name);}
+            public void move(float dx,float dy,boolean save){
+                if(shelf==null)return;shelfParams.x+=Math.round(dx);shelfParams.y+=Math.round(dy);fitShelf();
+                if(save){Rect a=overlayWorkspace();positions().edit().putFloat("panelX",(shelfParams.x-a.left)/(float)Math.max(1,a.width()-shelfParams.width))
+                    .putFloat("panelY",(shelfParams.y-a.top)/(float)Math.max(1,a.height()-shelfParams.height)).apply();}
+            }
+        });
+        Rect a=overlayWorkspace();fitShelf();shelfParams.x=a.left+Math.round((a.width()-shelfParams.width)*positions().getFloat("panelX",.5f));
+        shelfParams.y=a.top+Math.round((a.height()-shelfParams.height)*positions().getFloat("panelY",.45f));fitShelf();
+        try{windows.addView(shelf,shelfParams);
+            if(bubble!=null){windows.removeViewImmediate(bubble);windows.addView(bubble,bubbleParams);}refreshBubbleLabel();
+        }catch(RuntimeException e){closeShelf();toast(L.pick("请检查悬浮窗权限","Check overlay permission"));}
+    }
+    private void dismissRail(){
+        draggingItem=null;
+        if(dropRail!=null){if(dropRail.isAttachedToWindow())windows.removeViewImmediate(dropRail);dropRail=null;}
+    }
+    private boolean dragFromShelf(View source,Library.Item item){
+        if(dropRail!=null||shelf==null||!Library.prefs(this).getBoolean("dropActions",true))return false;
+        Rect work=overlayWorkspace();LinearLayout rail=new LinearLayout(overlayContext);rail.setGravity(Gravity.CENTER);
+        int pad=Ui.dp(overlayContext,6);rail.setPadding(pad,pad,pad,pad);rail.setElevation(pad);
+        rail.setBackground(Ui.outlined(overlayContext,0xf5e3f2e6,17,0xffaccbb7));
+        String[] labels=item.text()?new String[]{L.pick("复制","Copy"),L.pick("发送","Send")}:
+            new String[]{L.pick("所在位置","Location"),L.pick("打开","Open"),L.pick("发送","Send")};
+        for(String label:labels){
+            TextView target=Ui.action(overlayContext,label,Ui.GREEN,Ui.WHITE);rail.addView(target,new LinearLayout.LayoutParams(0,-1,1));
+            target.setOnDragListener((v,e)->{
+                if(draggingItem!=item)return false;
+                switch(e.getAction()){
+                    case android.view.DragEvent.ACTION_DRAG_ENTERED:target.setAlpha(.60f);return true;
+                    case android.view.DragEvent.ACTION_DRAG_EXITED:target.setAlpha(1);return true;
+                    case android.view.DragEvent.ACTION_DROP:
+                        ClipData payload=e.getClipData();if(payload==null||payload.getItemCount()==0)return false;
+                        ClipData.Item first=payload.getItemAt(0);boolean same=item.text()?first.getText()!=null&&item.value.contentEquals(first.getText()):item.uri().equals(first.getUri());
+                        if(!same)return false;
+                        main.post(()->{closeShelf();if(label.equals(L.pick("所在位置","Location")))Library.locate(this,item);
+                            else if(label.equals(L.pick("发送","Send")))Library.share(this,item);else Library.open(this,item);});return true;
+                    case android.view.DragEvent.ACTION_DRAG_ENDED:main.post(()->{if(dropRail==rail)dismissRail();});return true;
+                    default:return true;
+                }
+            });
+        }
+        int w=Math.min(work.width()-2*pad,Ui.dp(overlayContext,340)),h=Ui.dp(overlayContext,59);
+        WindowManager.LayoutParams pos=layout(w,h,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
+        pos.x=work.centerX()-w/2;pos.y=work.bottom-h-pad;draggingItem=item;dropRail=rail;
+        try{windows.addView(rail,pos);rail.postOnAnimation(()->{
+            if(dropRail!=rail)return;
+            if(!source.isAttachedToWindow()||!Library.drag(source,item)){dismissRail();toast(L.pick("请点下方的打开或发送","Use Open or Send below"));}
+        });return true;}catch(RuntimeException ex){dismissRail();return false;}
+    }
+
+    private void performTool(String name){
+        if(name==null||screenBlocked||!canShowOnScreen())return;
+        closeShelf();dismissMenu();
+        switch(name){
+            case "shelf":openShelf();return;
+            case "add":Library.launch(this,new Intent(this,LibraryActivity.class).putExtra("page","add"));return;
+            case "hide":pinsHidden=!pinsHidden;setPinsVisible(true);return;
+            case "interactive":for(PinWindow pin:pins)pin.passThrough(false,pins.size());return;
+            case "through":for(PinWindow pin:pins)if(selectedPinCount()==0||pin.isSelected())pin.passThrough(true,pins.size());toast(L.pick("从工具页恢复贴图交互","Restore touch using Tools"));return;
+            case "opacity":for(PinWindow pin:pins)if(selectedPinCount()==0||pin.isSelected())pin.cycleAlpha();return;
+            case "unpin":removeSelectedPins();return;
+            case "unpinAll":removeAllPins();return;
+            case "clipboard":Library.launch(this,new Intent(this,LibraryActivity.class).putExtra("page","clipboard"));return;
+            case "repeat":case "video":case "gif":case "snap":mode=name;beginCapture();return;
+            default:return;
+        }
+    }
+    private void loadPin(android.net.Uri uri){
+        if(!running||screenBlocked||!"content".equals(uri.getScheme()))return;
+        Shots.IMAGE_READS.execute(()->{try{
+            Bitmap image=Library.preview(this,Library.describe(this,uri),1600);
+            main.post(()->{if(!running||screenBlocked||!canShowOnScreen()){image.recycle();return;}pinsHidden=false;closeShelf();pin(image);restoreFloating();});
+        }catch(Exception|OutOfMemoryError e){main.post(()->toast(L.pick("无法读取此图片，请检查原图和权限","Cannot read image. Check the original and access permissions.")));}});
+    }
+    private boolean repeat(Bitmap frame){
+        SharedPreferences p=Library.prefs(this);Rect r=Rect.unflattenFromString(p.getString("lastRect",""));
+        if(r==null||p.getInt("lastW",0)!=frame.getWidth()||p.getInt("lastH",0)!=frame.getHeight()||!new Rect(0,0,frame.getWidth(),frame.getHeight()).contains(r)){
+            mode="snap";toast(L.pick("请先重新框选一次","Select a new area first"));return false;}
+        Bitmap b=Bitmap.createBitmap(frame,r.left,r.top,r.width(),r.height());if(b!=frame)frame.recycle();mode="snap";
+        String out=p.getString("lastOut","ALBUM");Shots.IO.execute(()->{try{
+            File shot=Shots.save(this,b);if("ALBUM".equals(out))Shots.exportToAlbum(this,shot);
+            main.post(()->{if(running&&!screenBlocked){if("PIN".equals(out)){pin(b,r);}else{if("CLIPBOARD".equals(out))Shots.copy(this,shot);b.recycle();}
+                restoreFloating();}else b.recycle();Shots.announce(this);toast(L.pick("已重截原区域","Captured the same area"));});
+        }catch(Exception e){b.recycle();main.post(()->{toast(L.pick("重截保存失败","Recapture failed"));restoreFloating();});}});return true;
+    }
+    private void startRegion(Rect crop,boolean gif){
+        Rect full=screenBounds();startingRecord=true;removeEditor();removeBubble();setPinsVisible(false);mode="snap";
+        main.postDelayed(()->{
+            if(!startingRecord||!running||screenBlocked||frames==null){startingRecord=false;restoreFloating();return;}
+            startingRecord=false;
+            try{
+                recorder=new MobileRecording(this,frames,full,crop,gif,(uri,msg)->{
+                    recorder=null;recordingNow=false;removeStop();if(running){if(shutdownAfterRecording)shutDown();else{showForeground(authorized);restoreFloating();}}Shots.announce(this);toast(msg);
+                });
+                recorder.start(density());recordingNow=true;Shots.announce(this);showForeground(true);
+                recordStop=Ui.action(overlayContext,gif?L.pick("■ 停止 GIF","■ Stop GIF"):L.pick("■ 停止录屏","■ Stop video"),Ui.WHITE,Ui.GREEN);recordStop.setContentDescription(L.pick("停止录制","Stop recording"));
+                recordStop.setOnClickListener(v->{if(recorder!=null){v.setEnabled(false);recorder.stop();}});
+                Rect a=overlayWorkspace();int w=Ui.dp(overlayContext,108),h=Ui.dp(overlayContext,46);
+                WindowManager.LayoutParams pos=layout(w,h,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+                pos.x=(int)CropCanvas.clamp(crop.left,a.left,a.right-w);pos.y=crop.bottom+h<=a.bottom?crop.bottom:Math.max(a.top,crop.top-h);
+                if(!Rect.intersects(crop,new Rect(pos.x,pos.y,pos.x+w,pos.y+h))||!getSystemService(NotificationManager.class).areNotificationsEnabled())
+                    windows.addView(recordStop,pos);
+            }catch(Exception e){if(recorder!=null){try{recorder.stop();}catch(Exception ignored){}}recorder=null;recordingNow=false;removeStop();toast(L.pick("无法开始录制：","Could not start recording: ")+e.getMessage());restoreFloating();}
+        },110);
+    }
+    private void removeStop(){if(recordStop!=null){if(recordStop.isAttachedToWindow())windows.removeViewImmediate(recordStop);recordStop=null;}}
+    private void stopRegion(){startingRecord=false;removeStop();if(recorder!=null)recorder.stop();}
     private void requestConsent() {
         if (!CapturePermissions.allowsBackground(this)) {
-            toast("请从应用的「权限」页面授权屏幕捕获");
+            toast(L.pick("请从应用的「权限」页面授权屏幕捕获","Allow screen capture in FrameCut permissions"));
             return;
         }
         awaitingConsent = true;
@@ -530,16 +721,18 @@ public final class CaptureService extends Service {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS));
         } catch (RuntimeException e) {
             awaitingConsent = false;
-            toast("请打开一帧截图授权屏幕捕获");
+            toast(L.pick("请打开一帧截图授权屏幕捕获","Open FrameCut to allow screen capture"));
             Log.w(TAG, "Cannot open screen consent", e);
         }
     }
 
     private String bubbleLabel() {
-        if (bubbleDocked) return "展开截图按钮";
-        if (pins.isEmpty()) return "区域截图";
+        if(shelf!=null)return L.pick("截图","Capture");
+        if(shelfEnabled()&&Library.prefs(this).getBoolean("shelfFirst",true))return L.pick("打开中转站","Open shelf");
+        if (bubbleDocked) return L.pick("展开截图按钮","Expand capture button");
+        if (pins.isEmpty()) return L.pick("区域截图","Capture area");
         int selected = selectedPinCount();
-        return selected == 0 ? "截图和贴图菜单" : "截图和贴图菜单，已选 " + selected + " 张";
+        return selected == 0 ? L.pick("截图和贴图菜单","Capture and pin menu") : L.pick("截图和贴图菜单，已选 ","Capture and pin menu, selected: ") + selected + L.pick(" 张"," images");
     }
 
     private void showBubbleMenu() {
@@ -549,17 +742,20 @@ public final class CaptureService extends Service {
         int pad = Ui.dp(context, 6);
         menu.setPadding(pad, pad, pad, pad);
         menu.setBackground(Ui.outlined(context, 0xff192922, 18, 0xff435c50));
-        addMenuItem(menu, "截图", this::beginCapture);
+        addMenuItem(menu, L.pick("截图","Capture"), ()->performTool("snap"));
+        addMenuItem(menu, L.pick("区域录屏","Record video"), ()->performTool("video"));
+        addMenuItem(menu, L.pick("制作 GIF","Record GIF"), ()->performTool("gif"));
+        if(shelfEnabled())addMenuItem(menu,L.pick("中转站","Shelf"),this::openShelf);
         int selected = selectedPinCount();
         if (selected == 0) {
-            TextView hint = Ui.text(context, "未选中图片", 14, 0xffff7f86);
+            TextView hint = Ui.text(context, L.pick("未选中图片","No selected pins"), 14, 0xffff7f86);
             hint.setGravity(Gravity.CENTER_VERTICAL);
             hint.setPadding(Ui.dp(context, 16), 0, Ui.dp(context, 8), 0);
             menu.addView(hint, new LinearLayout.LayoutParams(-1, Ui.dp(context, 38)));
         } else {
-            addMenuItem(menu, "取消选中贴图 (" + selected + ")", this::removeSelectedPins);
+            addMenuItem(menu, L.pick("取消选中贴图 (","Close selected pins (") + selected + ")", this::removeSelectedPins);
         }
-        addMenuItem(menu, "一键取消", this::removeAllPins);
+        addMenuItem(menu, L.pick("一键取消","Close all pins"), this::removeAllPins);
         int width = Ui.dp(context, 176);
         menu.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
@@ -596,13 +792,13 @@ public final class CaptureService extends Service {
     }
 
     private void restoreFloating() {
-        if (!running || screenBlocked || editor != null || opening) return;
+        if (!running || screenBlocked || editor != null || opening || startingRecord || recorder!=null) return;
         setPinsVisible(true);
         showBubble();
     }
 
     private void setPinsVisible(boolean visible) {
-        for (PinWindow pin : pins) pin.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
+        for (PinWindow pin : pins) pin.setVisibility(visible && !pinsHidden ? View.VISIBLE : View.INVISIBLE);
     }
 
     private int selectedPinCount() {
@@ -635,11 +831,13 @@ public final class CaptureService extends Service {
         refreshBubbleLabel();
     }
 
-    private void pin(Bitmap bitmap) {
+    private void pin(Bitmap bitmap){pin(bitmap,null);}
+    private void pin(Bitmap bitmap,Rect original) {
+        pinsHidden=false;
         try {
             PinWindow pin = new PinWindow(overlayContext, bitmap, windows,
                     layout(1, 1, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                            | WindowManager.LayoutParams.FLAG_SPLIT_TOUCH), this::overlayWorkspace, nextPinSlot);
+                            | WindowManager.LayoutParams.FLAG_SPLIT_TOUCH), this::overlayWorkspace, nextPinSlot,original);
             pin.setOnClickListener(view -> {
                 pin.toggleSelection();
                 refreshBubbleLabel();
@@ -651,7 +849,7 @@ public final class CaptureService extends Service {
             nextPinSlot = (nextPinSlot + 1) % 6;
         } catch (RuntimeException | OutOfMemoryError e) {
             Log.w(TAG, "Cannot show pinned screenshot", e);
-            toast("已存应用，贴到屏幕失败");
+            toast(L.pick("已存应用，贴到屏幕失败","Saved in history. Pin failed."));
         }
     }
 
@@ -676,16 +874,17 @@ public final class CaptureService extends Service {
                 }
                 opening = false;
                 if (bitmap == null) {
-                    toast("暂时取不到画面，请再点一次");
+                    toast(L.pick("暂时取不到画面，请再点一次","No screen frame yet. Tap to retry."));
                     restoreFloating();
                 } else {
+                    if("repeat".equals(mode)&&repeat(bitmap))return;
                     showEditor(bitmap);
                 }
             });
         } catch (RuntimeException e) {
             Log.w(TAG, "Cannot request screen frame", e);
             opening = false;
-            toast("暂时取不到画面，请再点一次");
+            toast(L.pick("暂时取不到画面，请再点一次","No screen frame yet. Tap to retry."));
             restoreFloating();
         }
     }
@@ -696,13 +895,14 @@ public final class CaptureService extends Service {
             @Override public void finish(CaptureEditor.Output output) { saveSelection(output); }
         });
         try {
+            if("video".equals(mode)||"gif".equals(mode))view.recordingMode("gif".equals(mode)?" GIF":L.pick("录屏","Video"));
             windows.addView(view, layout(WindowManager.LayoutParams.MATCH_PARENT,
                     WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM));
             editor = view;
         } catch (RuntimeException e) {
             Log.w(TAG, "Cannot show screenshot editor", e);
             frame.recycle();
-            toast("无法打开截图编辑");
+            toast(L.pick("无法打开截图编辑","Could not open capture editor"));
             restoreFloating();
         }
     }
@@ -710,12 +910,16 @@ public final class CaptureService extends Service {
     private void saveSelection(CaptureEditor.Output output) {
         CaptureEditor current = editor;
         if (current == null || !current.canSave()) return;
+        Rect crop=current.region();
+        if("video".equals(mode)||"gif".equals(mode)){startRegion(crop,"gif".equals(mode));return;}
+        Rect full=screenBounds();
+        if(!"import".equals(mode))Library.prefs(this).edit().putString("lastRect",crop.flattenToString()).putInt("lastW",full.width()).putInt("lastH",full.height()).putString("lastOut",output.name()).apply();
         Bitmap bitmap;
         try {
             bitmap = current.render();
         } catch (RuntimeException | OutOfMemoryError e) {
             Log.w(TAG, "Cannot render selection", e);
-            toast("无法生成截图");
+            toast(L.pick("无法生成截图","Could not create screenshot"));
             return;
         }
         current.setBusy(true);
@@ -756,30 +960,30 @@ public final class CaptureService extends Service {
             return;
         }
         if (file == null) {
-            toast("保存失败，请检查剩余空间");
+            toast(L.pick("保存失败，请检查剩余空间","Save failed. Check free space."));
             current.setBusy(false);
             return;
         }
         if (output == CaptureEditor.Output.CLIPBOARD) {
             try {
                 Shots.copy(this, file);
-                if (Build.VERSION.SDK_INT < 33) toast("已复制图片");
+                if (Build.VERSION.SDK_INT < 33) toast(L.pick("已复制图片","Image copied"));
             } catch (RuntimeException e) {
                 Log.w(TAG, "Cannot copy screenshot", e);
-                toast("已存应用，复制失败");
+                toast(L.pick("已存应用，复制失败","Saved in history. Copy failed."));
             }
         } else if (output == CaptureEditor.Output.ALBUM) {
-            toast(album ? "已保存到相册" : "已存应用，相册保存失败");
+            toast(album ? L.pick("已保存到相册","Saved to album") : L.pick("已存应用，相册保存失败","Saved in history. Album export failed."));
         } else if (preview != null) {
-            pin(preview);
+            pin(preview,"import".equals(mode)?null:current.region());
         } else {
-            toast("已存应用，贴到屏幕失败");
+            toast(L.pick("已存应用，贴到屏幕失败","Saved in history. Pin failed."));
         }
         closeEditor();
     }
 
     private void closeEditor() {
-        removeEditor();
+        mode="snap";removeEditor();
         restoreFloating();
     }
 
@@ -811,7 +1015,7 @@ public final class CaptureService extends Service {
 
     @Override public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
-        dismissMenu();
+        dismissMenu();closeShelf();stopRegion();if(editor!=null)closeEditor();
         for (PinWindow pin : pins) pin.fitWorkspace();
         if (bubble == null || draggingBubble) return;
         stopBubbleAnimation();
@@ -822,7 +1026,7 @@ public final class CaptureService extends Service {
 
     @Override
     public void onDestroy() {
-        running = false;
+        running = false;Library.prefs(this).unregisterOnSharedPreferenceChangeListener(settingChange);closeShelf();stopRegion();
         main.removeCallbacks(resumeScreen);
         cancelPendingFrame();
         if (appOps != null) {
@@ -902,7 +1106,9 @@ public final class CaptureService extends Service {
                         .putFloat("y", (bubbleParams.y - range.top) / (float) Math.max(1, range.height()))
                         .apply();
             } else if (allowClick) {
-                view.performClick();
+                if(event.getEventTime()-event.getDownTime()>=ViewConfiguration.getLongPressTimeout()){
+                    if(shelfEnabled())openShelf();else showBubbleMenu();
+                }else view.performClick();
             } else {
                 restoreBubblePosition();
             }

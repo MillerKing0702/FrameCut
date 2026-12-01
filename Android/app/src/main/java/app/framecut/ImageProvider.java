@@ -20,7 +20,10 @@ public final class ImageProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
-        return resolve(uri) == null ? null : Shots.MIME;
+        File f=resolve(uri);if(f==null)return null;
+        if("images".equals(uri.getPathSegments().get(0)))return Shots.MIME;
+        String name=f.getName();String type=android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(name.lastIndexOf('.')+1));
+        return type==null?"application/octet-stream":type;
     }
 
     @Override
@@ -33,7 +36,7 @@ public final class ImageProvider extends ContentProvider {
         if (file != null && file.isFile()) {
             Object[] row = new Object[columns.length];
             for (int i = 0; i < columns.length; i++) {
-                if (OpenableColumns.DISPLAY_NAME.equals(columns[i])) row[i] = Shots.displayName(file);
+                if (OpenableColumns.DISPLAY_NAME.equals(columns[i])) row[i] = Shots.isShotName(file.getName())?Shots.displayName(file):file.getName();
                 if (OpenableColumns.SIZE.equals(columns[i])) row[i] = file.length();
             }
             cursor.addRow(row);
@@ -50,6 +53,8 @@ public final class ImageProvider extends ContentProvider {
 
     private File resolve(Uri uri) {
         List<String> parts = uri.getPathSegments();
+        if(parts.size()==2 && "imports".equals(parts.get(0)) && parts.get(1).matches("(?:[a-f0-9-]{36}|[a-f0-9]{64})\\.[a-zA-Z0-9]{1,10}"))
+            return new File(new File(getContext().getFilesDir(),"imports"),parts.get(1));
         if (parts.size() != 2 || !"images".equals(parts.get(0)) || !Shots.isShotName(parts.get(1))) return null;
         return new File(Shots.directory(getContext()), parts.get(1));
     }

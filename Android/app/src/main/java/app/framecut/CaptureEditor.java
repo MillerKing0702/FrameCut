@@ -27,7 +27,8 @@ final class CaptureEditor extends FrameLayout {
     private final TextView hint;
     private final LinearLayout toolbar;
     private final ImageButton brush;
-    private boolean drawing;
+    private boolean drawing,mosaic;
+    private final TextView widthAction;
     private boolean busy;
     private PopupWindow palette;
     private int topInset;
@@ -42,7 +43,7 @@ final class CaptureEditor extends FrameLayout {
         canvas = new CropCanvas(context, frame, this::refreshTools);
         addView(canvas, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        hint = Ui.text(context, "拖动框选 · 返回取消", 14, Ui.WHITE);
+        hint = Ui.text(context, L.pick("拖动框选 · 返回取消","Drag to select · Back to cancel"), 14, Ui.WHITE);
         hint.setGravity(Gravity.CENTER);
         hint.setPadding(Ui.dp(context, 18), Ui.dp(context, 10), Ui.dp(context, 18), Ui.dp(context, 10));
         hint.setBackground(Ui.round(context, 0xe622332c, 24));
@@ -57,18 +58,21 @@ final class CaptureEditor extends FrameLayout {
         addView(toolbar, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
 
-        ImageButton check = addTool(Ui.Symbol.CHECK, "保存到相册和应用", Ui.INK, Ui.MINT);
+        ImageButton check = addTool(Ui.Symbol.CHECK, L.pick("保存到相册和应用","Save to album and history"), Ui.INK, Ui.MINT);
         check.setOnClickListener(v -> actions.finish(Output.ALBUM));
-        brush = addTool(Ui.Symbol.BRUSH, "画笔 · 长按换色或撤销", Ui.WHITE, 0xff2b3d34);
-        brush.setOnClickListener(v -> toggleBrush(!drawing));
+        brush = addTool(Ui.Symbol.BRUSH, L.pick("画笔 · 长按换色或撤销","Brush · hold for colors and tools"), Ui.WHITE, 0xff2b3d34);
+        brush.setOnClickListener(v -> {boolean enable=!drawing||mosaic;mosaic=false;canvas.mosaic(false);toggleBrush(enable);});
         brush.setOnLongClickListener(v -> {
             showPalette();
             return true;
         });
-        ImageButton copy = addTool(Ui.Symbol.COPY, "复制图片 · 仅存应用", Ui.WHITE, 0xff2b3d34);
+        ImageButton copy = addTool(Ui.Symbol.COPY, L.pick("复制图片 · 仅存应用","Copy image and keep in history"), Ui.WHITE, 0xff2b3d34);
         copy.setOnClickListener(v -> actions.finish(Output.CLIPBOARD));
-        ImageButton pin = addTool(Ui.Symbol.PIN, "贴到屏幕 · 仅存应用", Ui.WHITE, 0xff2b3d34);
+        ImageButton pin = addTool(Ui.Symbol.PIN, L.pick("贴到屏幕 · 仅存应用","Pin to screen and keep in history"), Ui.WHITE, 0xff2b3d34);
         pin.setOnClickListener(v -> actions.finish(Output.PIN));
+        widthAction=Ui.action(context,L.pick("粗细","Size"),Ui.WHITE,0xff2b3d34);
+        widthAction.setContentDescription(L.pick("调整画笔或马赛克粗细","Adjust brush or mosaic width"));toolbar.addView(widthAction);
+        widthAction.setOnClickListener(v->showWidth());
         toolbar.setVisibility(GONE);
 
         setOnApplyWindowInsetsListener((v, insets) -> {
@@ -95,6 +99,13 @@ final class CaptureEditor extends FrameLayout {
         params.setMarginEnd(Ui.dp(getContext(), 3));
         toolbar.addView(tool, params);
         return tool;
+    }
+
+    void recordingMode(String type){
+        hint.setText(L.pick("拖动框选 · ","Drag to select · ")+type+L.pick(" · 返回取消"," · Back to cancel"));
+        for(int i=0;i<toolbar.getChildCount();i++)toolbar.getChildAt(i).setVisibility(GONE);
+        TextView start=Ui.action(getContext(),L.pick("开始","Start ")+type,Ui.INK,Ui.MINT);toolbar.addView(start);
+        start.setOnClickListener(v->actions.finish(Output.ALBUM));
     }
 
     private void refreshTools() {
@@ -136,17 +147,17 @@ final class CaptureEditor extends FrameLayout {
         LinearLayout swatches = new LinearLayout(context);
         swatches.setGravity(Gravity.CENTER);
         panel.addView(swatches, new LinearLayout.LayoutParams(-1, -2));
-        addColor(swatches, "红色", 0xffff4545);
-        addColor(swatches, "黄色", 0xffffdf55);
-        addColor(swatches, "绿色", 0xff45e19a);
-        addColor(swatches, "白色", 0xffffffff);
+        addColor(swatches, L.pick("红色","Red"), 0xffff4545);
+        addColor(swatches, L.pick("黄色","Yellow"), 0xffffdf55);
+        addColor(swatches, L.pick("绿色","Green"), 0xff45e19a);
+        addColor(swatches, L.pick("白色","White"), 0xffffffff);
 
         LinearLayout actions = new LinearLayout(context);
         panel.addView(actions, new LinearLayout.LayoutParams(-1, -2));
-        TextView custom = Ui.action(context, "自定义颜色", Ui.MINT, 0xff2b3d34);
+        TextView custom = Ui.action(context, L.pick("自定义颜色","Custom color"), Ui.MINT, 0xff2b3d34);
         actions.addView(custom, new LinearLayout.LayoutParams(0, -2, 1));
         custom.setOnClickListener(v -> showCustomColor());
-        TextView undo = Ui.action(context, "撤销一笔", Ui.WHITE, 0xff2b3d34);
+        TextView undo = Ui.action(context, L.pick("撤销一笔","Undo"), Ui.WHITE, 0xff2b3d34);
         LinearLayout.LayoutParams undoLayout = new LinearLayout.LayoutParams(0, -2, 1);
         undoLayout.setMarginStart(Ui.dp(context, 5));
         actions.addView(undo, undoLayout);
@@ -154,9 +165,42 @@ final class CaptureEditor extends FrameLayout {
             canvas.undo();
             palette.dismiss();
         });
-        showColorPanel(panel, 230);
+        TextView blocks=Ui.action(context,L.pick("马赛克","Mosaic"),Ui.WHITE,0xff2b3d34);panel.addView(blocks);
+        blocks.setOnClickListener(v->{mosaic=true;canvas.mosaic(true);toggleBrush(true);palette.dismiss();});
+        TextView adjust=Ui.action(context,L.pick("选区微调","Adjust selection"),Ui.WHITE,0xff2b3d34);panel.addView(adjust);
+        adjust.setOnClickListener(v->{LinearLayout n=Ui.stack(context);android.widget.CheckBox edge=new android.widget.CheckBox(context);edge.setTextColor(Ui.WHITE);edge.setText(L.pick("调右边／下边","Adjust right / bottom edge"));n.addView(edge);
+            LinearLayout buttons=new LinearLayout(context);n.addView(buttons);String[] signs={"←","↑","→","↓"};int[] xs={-1,0,1,0},ys={0,-1,0,1};
+            for(int k=0;k<4;k++){final int i=k;TextView b=Ui.action(context,signs[k],Ui.WHITE,0xff2b3d34);buttons.addView(b,new LinearLayout.LayoutParams(0,-2,1));
+                b.setOnClickListener(a->canvas.nudge(xs[i],ys[i],edge.isChecked()));}showColorPanel(n,240);});
+        showColorPanel(panel, 240);
     }
 
+    void selectAll(){canvas.selectAll();}
+    android.graphics.Rect region(){return canvas.region();}
+    private void showWidth(){
+        toggleBrush(true);
+        LinearLayout page=Ui.stack(getContext());int pad=Ui.dp(getContext(),12);page.setPadding(pad,pad,pad,pad);
+        TextView value=Ui.text(getContext(),"",15,Ui.WHITE);page.addView(value);
+        android.widget.SeekBar bar=new android.widget.SeekBar(getContext());int min=mosaic?4:1;
+        bar.setMax((mosaic?96:64)-min);bar.setProgress(canvas.width(mosaic)-min);page.addView(bar);
+        View sample=new View(getContext()){
+            final android.graphics.Paint p=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            @Override protected void onDraw(android.graphics.Canvas g){
+                g.drawColor(0xffedf5ed);p.setColor(mosaic?0xff709782:currentColor);p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+                int w=canvas.width(mosaic);p.setStrokeWidth(w);
+                int margin=w/2+8;g.drawLine(margin,getHeight()/2f,getWidth()-margin,getHeight()/2f,p);
+                if(mosaic){p.setColor(0xff547465);int q=Math.max(2,w/5);g.save();g.clipRect(margin,getHeight()/2f-w/2f,getWidth()-margin,getHeight()/2f+w/2f);
+                    for(int x=margin;x<getWidth()-margin;x+=q*2)g.drawRect(x,getHeight()/2f-w/2f,x+q,getHeight()/2f+w/2f,p);g.restore();}
+            }
+        };
+        value.setText((mosaic?L.pick("马赛克","Mosaic"):L.pick("画笔","Brush"))+"  "+canvas.width(mosaic)+" px");
+        page.addView(sample,new LinearLayout.LayoutParams(-1,Math.max(110,Ui.dp(getContext(),52))));
+        bar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(android.widget.SeekBar b,int n,boolean user){canvas.width(mosaic,min+n);value.setText((mosaic?L.pick("马赛克","Mosaic"):L.pick("画笔","Brush"))+"  "+(min+n)+" px");sample.invalidate();}
+            public void onStartTrackingTouch(android.widget.SeekBar b){}public void onStopTrackingTouch(android.widget.SeekBar b){}
+        });showColorPanel(page,260);
+    }
+    private int currentColor=0xffff4545;
     private void showCustomColor() {
         Context context = getContext();
         android.content.SharedPreferences colors = context.getSharedPreferences("brush", Context.MODE_PRIVATE);
@@ -174,7 +218,9 @@ final class CaptureEditor extends FrameLayout {
         panel.setBackground(Ui.outlined(context, 0xff192922, 17, 0xff435c50));
         panel.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
-        palette = new PopupWindow(panel, width, panel.getMeasuredHeight(), true);
+        int room=Math.max(Ui.dp(context,92),getHeight()-topInset-bottomInset-Ui.dp(context,88));
+        android.widget.ScrollView wrap=new android.widget.ScrollView(context);wrap.addView(panel);
+        palette = new PopupWindow(wrap, width, Math.min(room,panel.getMeasuredHeight()), true);
         palette.setBackgroundDrawable(Ui.round(context, 0xff192922, 17));
         palette.setOutsideTouchable(true);
         palette.setElevation(Ui.dp(context, 12));
@@ -182,7 +228,7 @@ final class CaptureEditor extends FrameLayout {
                 == Gravity.TOP;
         int gap = Ui.dp(context, 8);
         palette.showAsDropDown(toolbar, (toolbar.getWidth() - width) / 2,
-                toolbarAtTop ? gap : -toolbar.getHeight() - panel.getMeasuredHeight() - gap);
+                toolbarAtTop ? gap : -toolbar.getHeight() - palette.getHeight() - gap);
     }
 
     private void addColor(LinearLayout panel, String name, int color) {
@@ -200,7 +246,7 @@ final class CaptureEditor extends FrameLayout {
     }
 
     private void selectColor(int color) {
-        canvas.setColor(color);
+        currentColor=color;mosaic=false;canvas.mosaic(false);canvas.setColor(color);
         toggleBrush(true);
         palette.dismiss();
     }

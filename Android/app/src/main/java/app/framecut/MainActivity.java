@@ -41,7 +41,7 @@ public final class MainActivity extends Activity {
         @Override protected int sizeOf(String key, Bitmap bitmap) { return bitmap.getAllocationByteCount(); }
     };
 
-    private final SimpleDateFormat date = new SimpleDateFormat("MM月dd日 HH:mm", Locale.SIMPLIFIED_CHINESE);
+    private final SimpleDateFormat date = new SimpleDateFormat(L.pick("MM月dd日 HH:mm","MM-dd HH:mm"), Locale.SIMPLIFIED_CHINESE);
     private final BroadcastReceiver events = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             refresh();
@@ -76,6 +76,7 @@ public final class MainActivity extends Activity {
             }
             restoredImage = state.getString("viewing_history");
         }
+        showRequestedHistory(getIntent());homeEnglish=L.english;
         setContentView(buildHome());
     }
 
@@ -100,17 +101,13 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams markLayout = new LinearLayout.LayoutParams(dp(40), dp(40));
         markLayout.setMarginEnd(dp(10));
         header.addView(mark, markLayout);
-        TextView title = bold("一帧截图", 25, Ui.INK);
+        TextView title = bold(L.pick("一帧截图","FrameCut"), 25, Ui.INK);
         header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView permissionsButton = Ui.action(this, "权限", Ui.GREEN, 0xffe5ede7);
-        permissionsButton.setContentDescription("权限与后台");
-        LinearLayout.LayoutParams permissionLayout = new LinearLayout.LayoutParams(-2, dp(48));
-        permissionLayout.setMarginEnd(dp(8));
-        header.addView(permissionsButton, permissionLayout);
-        permissionsButton.setOnClickListener(v -> permissions.showPanel());
-        View settings = Ui.iconButton(this, Ui.Symbol.SETTINGS, "设置", Ui.GREEN, 0xffe5ede7);
+        View settings = Ui.iconButton(this, Ui.Symbol.SETTINGS, L.pick("设置","Settings"), Ui.GREEN, 0xffe5ede7);
         header.addView(settings, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        settings.setOnClickListener(v -> openSettings());
+        settings.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(L.pick("设置","Settings")).setItems(new String[]{L.pick("权限与后台","Permissions and background"),L.pick("中转站、画笔和录制设置","Shelf, brush and recording")},(dialog,index)->{
+            if(index==0)permissions.showPanel();else startActivity(new Intent(this,MobileSettings.class));
+        }).show());
 
         captureControl = new LinearLayout(this);
         captureControl.setGravity(Gravity.CENTER_VERTICAL);
@@ -125,12 +122,12 @@ public final class MainActivity extends Activity {
         LinearLayout captureText = Ui.stack(this);
         captureText.setPadding(0, 0, dp(9), 0);
         captureControl.addView(captureText, new LinearLayout.LayoutParams(0, -2, 1));
-        status = bold("悬浮截图", 16, Ui.WHITE);
+        status = bold(L.pick("悬浮截图","Floating capture"), 16, Ui.WHITE);
         captureText.addView(status);
         instructions = Ui.text(this, "", 12, 0xffdcf3e6);
         instructions.setLineSpacing(dp(2), 1);
         addWithTopMargin(captureText, instructions, -1, -2, 4);
-        captureAction = bold("开启", 13, Ui.INK);
+        captureAction = bold(L.pick("开启","Enable"), 13, Ui.INK);
         captureAction.setGravity(Gravity.CENTER);
         captureAction.setPadding(dp(10), 0, dp(10), 0);
         captureAction.setMinHeight(dp(32));
@@ -138,11 +135,21 @@ public final class MainActivity extends Activity {
         captureAction.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         captureControl.addView(captureAction, new LinearLayout.LayoutParams(-2, -2));
 
+        LinearLayout libraryNav=new LinearLayout(this);libraryNav.setPadding(dp(16),dp(8),dp(16),0);root.addView(libraryNav);
+        for(String name:new String[]{L.pick("收藏夹","Favorites"),L.pick("相册","Albums"),L.pick("录制","Record")}){
+            TextView b=Ui.action(this,name,Ui.GREEN,0xffe2efe6);libraryNav.addView(b,new LinearLayout.LayoutParams(0,dp(42),1));
+            b.setOnClickListener(v->{if(name.equals(L.pick("录制","Record"))){
+                new AlertDialog.Builder(this).setTitle(L.pick("框选区域后开始","Select an area to start")).setItems(new String[]{L.pick("区域录屏","Record video"),L.pick("制作 GIF","Record GIF")},(d,n)->{
+                    if(!CaptureService.isRunning()){pendingTool=n==0?"video":"gif";permissions.enableCapture();}
+                    else CaptureService.tool(this,n==0?"video":"gif");
+                }).show();
+            }else startActivity(new Intent(this,LibraryActivity.class).putExtra("page",name.equals(L.pick("相册","Albums"))?"album":"favorites"));});
+        }
         LinearLayout historyHeader = new LinearLayout(this);
         historyHeader.setGravity(Gravity.CENTER_VERTICAL);
         historyHeader.setPadding(dp(20), dp(18), dp(20), dp(12));
         root.addView(historyHeader, new LinearLayout.LayoutParams(-1, -2));
-        TextView history = bold("截图历史", 20, Ui.INK);
+        TextView history = bold(L.pick("截图历史","Capture history"), 20, Ui.INK);
         historyHeader.addView(history, new LinearLayout.LayoutParams(0, -2, 1));
         count = Ui.text(this, "", 13, Ui.MUTED);
         historyHeader.addView(count);
@@ -185,8 +192,8 @@ public final class MainActivity extends Activity {
         image.setBackground(Ui.round(this, 0xffe0eee4, 16));
         image.setScaleType(ImageView.ScaleType.CENTER);
         empty.addView(image, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        addWithTopMargin(empty, bold("还没有截图", 16, Ui.INK), -2, -2, 10);
-        addWithTopMargin(empty, Ui.text(this, "保存、复制或贴图后的截图会显示在这里", 13, Ui.MUTED), -2, -2, 5);
+        addWithTopMargin(empty, bold(L.pick("还没有截图","No captures yet"), 16, Ui.INK), -2, -2, 10);
+        addWithTopMargin(empty, Ui.text(this, L.pick("保存、复制或贴图后的截图会显示在这里","Saved, copied and pinned captures appear here"), 13, Ui.MUTED), -2, -2, 5);
 
         adapter = new ShotAdapter();
         historyGrid.setEmptyView(empty);
@@ -211,13 +218,15 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2);
         layout.setMargins(dp(20), 0, dp(20), dp(12));
         root.addView(selectionBar, layout);
-        TextView deleteAction = Ui.action(this, "删除", 0xff9a262b, 0xffffecec);
+        TextView deleteAction = Ui.action(this, L.pick("删除","Delete"), 0xff9a262b, 0xffffecec);
         deleteAction.setOnClickListener(v -> confirmDeleteSelection());
         selectionBar.addView(deleteAction, new LinearLayout.LayoutParams(-2, -2));
         selectionCount = bold("", 14, Ui.INK);
         selectionCount.setGravity(Gravity.CENTER);
         selectionBar.addView(selectionCount, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView shareAction = Ui.action(this, "分享", Ui.INK, Ui.MINT);
+        TextView shareAction = Ui.action(this, L.pick("分享","Share"), Ui.INK, Ui.MINT);
+        TextView favorite=Ui.action(this,L.pick("收藏","Favorite"),Ui.GREEN,Ui.WHITE);selectionBar.addView(favorite);
+        favorite.setOnClickListener(v->{for(File f:selectionFiles())Library.change(this,Library.history(this,f),true);toast(L.pick("已收藏","Favorited"));});
         shareAction.setOnClickListener(v -> shareSelection());
         selectionBar.addView(shareAction, new LinearLayout.LayoutParams(-2, -2));
         refreshSelectionBar();
@@ -250,6 +259,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if(homeEnglish!=L.english){recreate();return;}
         if (CaptureService.isRunning()) {
             startService(new Intent(this, CaptureService.class).setAction(CaptureService.RESTORE_FLOATING));
         }
@@ -274,9 +284,7 @@ public final class MainActivity extends Activity {
     @Override protected void onStop() {
         unregisterReceiver(events);
         historyGrid.cancelDrag();
-        if (!isChangingConfigurations() && CaptureService.isRunning() && !CapturePermissions.allowsBackground(this)) {
-            stopService(new Intent(this, CaptureService.class));
-        }
+
         super.onStop();
     }
 
@@ -304,17 +312,31 @@ public final class MainActivity extends Activity {
         }
     }
 
+    static final String HISTORY_FILE="history_file";
+    private void showRequestedHistory(Intent intent){
+        String name=intent.getStringExtra(HISTORY_FILE);if(name!=null&&Shots.isShotName(name)){
+            restoredImage=name;intent.removeExtra(HISTORY_FILE);
+        }
+    }
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);showRequestedHistory(intent);}
+    private boolean homeEnglish;
+    private String pendingTool;
     private void refresh() {
         boolean running = CaptureService.isRunning();
-        status.setText(running ? "悬浮截图已开启" : "悬浮截图");
+        if(running && pendingTool!=null){String action=pendingTool;pendingTool=null;CaptureService.tool(this,action);}
+        status.setText(running ? L.pick("悬浮截图已开启","Floating capture enabled") : L.pick("悬浮截图","Floating capture"));
         if (running) {
             instructions.setText(CapturePermissions.allowsBackground(this)
-                    ? "切到目标页面，点悬浮按钮" : "应用内可用 · 允许后台后可跨应用");
+                    ? L.pick("切到目标页面，点悬浮按钮","Open your target app and tap the edge icon") : L.pick("应用内可用 · 允许后台后可跨应用","In-app only. Allow background operation for other apps."));
         } else {
-            instructions.setText("开启后可定格画面并框选");
+            instructions.setText(L.pick("开启后可定格画面并框选","Enable to freeze and select a screen area"));
         }
-        captureAction.setText(running ? "停止" : "开启");
-        captureControl.setContentDescription(running ? "停止悬浮截图" : "开启悬浮截图");
+        captureAction.setText(running ? L.pick("停止","Stop") : L.pick("开启","Enable"));
+        captureControl.setContentDescription(running ? L.pick("停止悬浮截图","Stop floating tools") : L.pick("开启悬浮截图","Enable floating capture"));
+        if(CaptureService.isRecording()){
+            status.setText(L.pick("正在录制","Recording"));captureAction.setText(L.pick("停止录制","Stop recording"));
+            captureControl.setContentDescription(L.pick("停止录制","Stop recording"));
+        }
         File[] files = Shots.list(this);
         adapter.replace(files);
         count.setText(files.length + " / " + Shots.limit(this));
@@ -322,6 +344,7 @@ public final class MainActivity extends Activity {
     }
 
     private void toggleCapture() {
+        if(CaptureService.isRecording()){CaptureService.stopFromActivity(this);return;}
         if (CaptureService.isRunning()) {
             stopService(new Intent(this, CaptureService.class));
             return;
@@ -338,44 +361,6 @@ public final class MainActivity extends Activity {
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         permissions.onActivityResult(request, result, data);
-    }
-
-    private void openSettings() {
-        LinearLayout content = Ui.stack(this);
-        content.setPadding(dp(24), dp(8), dp(24), 0);
-        TextView note = Ui.text(this, "设置 1–1000 张。超出上限时自动清理最早的应用内截图。", 14, Ui.MUTED);
-        note.setLineSpacing(dp(4), 1);
-        content.addView(note);
-        EditText value = new EditText(this);
-        value.setInputType(InputType.TYPE_CLASS_NUMBER);
-        value.setSingleLine(true);
-        value.setContentDescription("截图历史保存上限");
-        value.setText(String.valueOf(Shots.limit(this)));
-        value.setSelectAllOnFocus(true);
-        addWithTopMargin(content, value, -1, -2, 8);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("历史保存上限")
-                .setView(content).setNegativeButton("取消", null).setPositiveButton("应用", null).create();
-        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            int limit = parseLimit(value.getText().toString());
-            if (limit < 1 || limit > Shots.MAX_LIMIT) {
-                value.setError("请输入 1–1000");
-                return;
-            }
-            Shots.IO.execute(() -> {
-                Shots.setLimit(getApplicationContext(), limit);
-                Shots.announce(getApplicationContext());
-            });
-            dialog.dismiss();
-        }));
-        dialog.show();
-    }
-
-    private static int parseLimit(String value) {
-        try {
-            return Integer.parseInt(value);
-        } catch (NumberFormatException e) {
-            return -1;
-        }
     }
 
     private void openHistoryViewer(int position) {
@@ -414,7 +399,7 @@ public final class MainActivity extends Activity {
 
     private void refreshSelectionBar() {
         selectionBar.setVisibility(selectedShots.isEmpty() ? View.GONE : View.VISIBLE);
-        selectionCount.setText("已选 " + selectedShots.size() + " 张");
+        selectionCount.setText(L.pick("已选 ","Selected: ") + selectedShots.size() + L.pick(" 张"," images"));
     }
 
     private List<File> selectionFiles() {
@@ -430,15 +415,15 @@ public final class MainActivity extends Activity {
         List<File> files = selectionFiles();
         if (files.isEmpty()) return;
         Context context = getApplicationContext();
-        new AlertDialog.Builder(this).setTitle("删除选中的 " + files.size() + " 张历史截图？")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("删除", (dialog, which) -> Shots.IO.execute(() -> {
+        new AlertDialog.Builder(this).setTitle(L.pick("删除选中的 ","Delete ") + files.size() + L.pick(" 张历史截图？"," history images?"))
+                .setNegativeButton(L.pick("取消","Cancel"), null)
+                .setPositiveButton(L.pick("删除","Delete"), (dialog, which) -> Shots.IO.execute(() -> {
                     int failures = 0;
                     for (File file : files) {
                         if (!Shots.delete(context, file) && file.isFile()) failures++;
                     }
                     Shots.announce(context);
-                    if (failures > 0) runOnUiThread(() -> toast("部分截图删除失败"));
+                    if (failures > 0) runOnUiThread(() -> toast(L.pick("部分截图删除失败","Some screenshots could not be deleted")));
                 })).show();
     }
 
@@ -448,7 +433,7 @@ public final class MainActivity extends Activity {
         try {
             startActivity(Shots.share(this, files));
         } catch (RuntimeException e) {
-            toast("无法打开系统分享面板");
+            toast(L.pick("无法打开系统分享面板","Could not open system sharing"));
         }
     }
 
@@ -537,7 +522,7 @@ public final class MainActivity extends Activity {
         void showChoice(boolean chosen) {
             check.setVisibility(chosen ? View.VISIBLE : View.GONE);
             setSelected(chosen);
-            setContentDescription(label.getText() + (chosen ? "截图，已选中" : "截图，点按查看，长按选择"));
+            setContentDescription(label.getText() + (chosen ? L.pick("截图，已选中"," screenshot, selected") : L.pick("截图，点按查看，长按选择"," screenshot, tap to view or hold to select")));
         }
     }
 }

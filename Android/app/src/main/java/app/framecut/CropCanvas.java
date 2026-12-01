@@ -38,7 +38,24 @@ final class CropCanvas extends View {
     private float startY;
     private int edges;
     private boolean dragged;
-    private boolean drawing;
+    private boolean drawing,mosaic;
+    private android.graphics.BitmapShader tiles;
+    private float lensX,lensY;
+    private android.content.SharedPreferences brush(){return getContext().getSharedPreferences("brush",0);}
+    int width(boolean blocks){return brush().getInt(blocks?"mosaicWidth":"penWidth",blocks?36:4);}
+    void width(boolean blocks,int value){brush().edit().putInt(blocks?"mosaicWidth":"penWidth",value).apply();}
+    void mosaic(boolean value){mosaic=value;}
+    void selectAll(){selection.set(image);selectionChanged.run();invalidate();}
+    Rect region(){Rect r=new Rect();selection.roundOut(r);r.intersect(0,0,frame.getWidth(),frame.getHeight());return r;}
+    private android.graphics.BitmapShader pattern(){
+        if(tiles==null){
+            int w=Math.max(1,frame.getWidth()/10), h=Math.max(1,frame.getHeight()/10);
+            Bitmap small=Bitmap.createScaledBitmap(frame,w,h,true);
+            tiles=new android.graphics.BitmapShader(small,android.graphics.Shader.TileMode.CLAMP,android.graphics.Shader.TileMode.CLAMP);
+            android.graphics.Matrix m=new android.graphics.Matrix();m.setScale(frame.getWidth()/(float)w,frame.getHeight()/(float)h);tiles.setLocalMatrix(m);
+        }
+        return tiles;
+    }
     private int color = 0xffff4545;
     private Stroke active;
     private Gesture gesture = Gesture.NONE;
@@ -49,7 +66,7 @@ final class CropCanvas extends View {
         this.selectionChanged = selectionChanged;
         image = new RectF(0, 0, frame.getWidth(), frame.getHeight());
         slop = ViewConfiguration.get(context).getScaledTouchSlop();
-        setContentDescription("定格画面");
+        setContentDescription(L.pick("定格画面","Frozen screen"));
     }
 
     boolean hasSelection() {
@@ -114,6 +131,15 @@ final class CropCanvas extends View {
         paint.setStrokeWidth(Ui.dp(getContext(), 1.5f));
         paint.setColor(Ui.MINT);
         canvas.drawRect(box, paint);
+        if(gesture==Gesture.RESIZE && getContext().getSharedPreferences("settings",0).getBoolean("lens",true)){
+            int size=Ui.dp(getContext(),82);
+            int l=(int)clamp(lensX-size/2f,0,getWidth()-size),t=(int)clamp(lensY-size-Ui.dp(getContext(),36),0,getHeight()-size);
+            int span=Math.max(1,Math.min(24,Math.min(frame.getWidth(),frame.getHeight())));
+            int sx=(int)clamp(x(lensX)-span/2f,0,frame.getWidth()-span),sy=(int)clamp(y(lensY)-span/2f,0,frame.getHeight()-span);
+            paint.setStyle(Paint.Style.FILL);paint.setColor(Ui.GREEN);canvas.drawRect(l-2,t-2,l+size+2,t+size+2,paint);
+            canvas.drawBitmap(frame,new Rect(sx,sy,sx+span,sy+span),new Rect(l,t,l+size,t+size),null);
+            paint.setColor(Ui.MINT);canvas.drawCircle(l+size/2f,t+size/2f,2,paint);
+        }
         if (!drawing && gesture != Gesture.SELECT) {
             paint.setStyle(Paint.Style.FILL);
             float radius = Ui.dp(getContext(), 4);
@@ -147,6 +173,7 @@ final class CropCanvas extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        lensX=event.getX();lensY=event.getY();
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 pointer = event.getPointerId(0);
@@ -156,7 +183,7 @@ final class CropCanvas extends View {
                 dragged = false;
                 if (drawing) {
                     if (!selection.contains(startX, startY)) return true;
-                    active = new Stroke(color, Ui.dp(getContext(), 3.5f) / scale, startX, startY);
+                    active = new Stroke(color, width(mosaic), startX, startY,mosaic?pattern():null);
                     gesture = Gesture.INK;
                 } else {
                     edges = hitEdges(startX, startY);
@@ -194,16 +221,28 @@ final class CropCanvas extends View {
         }
     }
 
+    void nudge(int dx,int dy,boolean edge){
+        if(selection.isEmpty())return;
+        if(edge){selection.right=clamp(selection.right+dx,selection.left+1,image.right);selection.bottom=clamp(selection.bottom+dy,selection.top+1,image.bottom);}
+        else selection.offset(clamp(dx,-selection.left,image.right-selection.right),clamp(dy,-selection.top,image.bottom-selection.bottom));
+        invalidate();selectionChanged.run();
+    }
+    private TapRegions tapRegions;
     private void finish(MotionEvent event, int index) {
         update(x(event.getX(index)), y(event.getY(index)));
         if (active != null) {
-            active.end();
+            active.end(getContext().getSharedPreferences("settings",0).getBoolean("circles",false));
             strokes.add(active);
         }
         if (gesture == Gesture.SELECT && dragged) {
             float minimum = Ui.dp(getContext(), 7) / scale;
             if (selection.width() < minimum || selection.height() < minimum) selection.set(beforeDrag);
             else strokes.clear();
+        }
+        if(!dragged && gesture==Gesture.SELECT && beforeDrag.isEmpty() && getContext().getSharedPreferences("settings",0).getBoolean("smartTap",true)){
+            if(tapRegions==null)tapRegions=new TapRegions(frame);
+            Rect found=tapRegions.find((int)startX,(int)startY);
+            if(found!=null)selection.set(found);
         }
         if (!dragged) performClick();
         resetGesture();
@@ -292,8 +331,13 @@ final class CropCanvas extends View {
         private float lastX;
         private float lastY;
         private boolean line;
+        private final android.graphics.Shader shader;
+        private final float firstX,firstY;
+        private long motionAt;
+        private int points;
 
-        Stroke(int color, float width, float x, float y) {
+        Stroke(int color, float width, float x, float y,android.graphics.Shader shader) {
+            this.shader=shader;firstX=x;firstY=y;motionAt=android.os.SystemClock.uptimeMillis();
             this.color = color;
             this.width = width;
             lastX = x;
@@ -303,18 +347,27 @@ final class CropCanvas extends View {
 
         void add(float x, float y) {
             if (x == lastX && y == lastY) return;
+            if(Math.hypot(x-lastX,y-lastY)>1)motionAt=android.os.SystemClock.uptimeMillis();points++;
             path.quadTo(lastX, lastY, (lastX + x) / 2, (lastY + y) / 2);
             lastX = x;
             lastY = y;
             line = true;
         }
 
-        void end() {
+        void end(boolean smooth) {
             if (line) path.lineTo(lastX, lastY);
+            if(smooth&&shader==null&&points>9&&android.os.SystemClock.uptimeMillis()-motionAt>=320){
+                RectF b=new RectF();path.computeBounds(b,true);
+                if(Math.min(b.width(),b.height())>12 && Math.hypot(lastX-firstX,lastY-firstY)<Math.min(b.width(),b.height())*.24){
+                    android.graphics.PathMeasure pm=new android.graphics.PathMeasure(path,false);float[] xy=new float[2];double error=0;
+                    for(int i=0;i<32;i++){pm.getPosTan(pm.getLength()*i/32,xy,null);error+=Math.abs(Math.hypot((xy[0]-b.centerX())*2/b.width(),(xy[1]-b.centerY())*2/b.height())-1);}
+                    if(error/32<.2){path.reset();path.addOval(b,Path.Direction.CW);lastX=b.right;lastY=b.centerY();}
+                }
+            }
         }
 
         void draw(Canvas canvas, Paint paint) {
-            paint.setColor(color);
+            paint.setShader(shader);paint.setFilterBitmap(false);paint.setColor(shader==null?color:Color.WHITE);
             paint.setStyle(Paint.Style.FILL);
             canvas.drawCircle(lastX, lastY, width / 2, paint);
             if (line) {
@@ -324,6 +377,7 @@ final class CropCanvas extends View {
                 paint.setStrokeJoin(Paint.Join.ROUND);
                 canvas.drawPath(path, paint);
             }
+            paint.setShader(null);
         }
     }
 }

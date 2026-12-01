@@ -32,6 +32,10 @@ final class ProjectionFrames {
         if (display == null) throw new IllegalStateException("Virtual display unavailable");
     }
 
+    void recordSurface(android.view.Surface surface,int width,int height,int density){
+        suspend();display.resize(width,height,density);display.setSurface(surface);
+    }
+    void stopRecordingSurface(){try{display.setSurface(null);}catch(RuntimeException ignored){}}
     void capture(int width, int height, int density, Result result) {
         cancel();
         if (thread == null) {

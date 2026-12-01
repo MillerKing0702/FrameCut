@@ -61,7 +61,7 @@ final class HistoryViewer extends Dialog {
         screen.setBackgroundColor(Color.BLACK);
         image = new ImageView(context);
         image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        image.setContentDescription("全屏截图");
+        image.setContentDescription(L.pick("全屏截图","Screenshot preview"));
         screen.addView(image, new FrameLayout.LayoutParams(-1, -1));
 
         message = Ui.text(context, "", 15, Ui.WHITE);
@@ -70,7 +70,7 @@ final class HistoryViewer extends Dialog {
 
         int buttonSize = Ui.dp(context, 48);
         int margin = Ui.dp(context, 12);
-        ImageButton close = Ui.iconButton(context, Ui.Symbol.CLOSE, "关闭大图", Ui.WHITE, 0xb5222529);
+        ImageButton close = Ui.iconButton(context, Ui.Symbol.CLOSE, L.pick("关闭大图","Close preview"), Ui.WHITE, 0xb5222529);
         FrameLayout.LayoutParams closeLayout = new FrameLayout.LayoutParams(buttonSize, buttonSize, Gravity.TOP | Gravity.LEFT);
         closeLayout.leftMargin = margin;
         closeLayout.topMargin = margin;
@@ -81,8 +81,8 @@ final class HistoryViewer extends Dialog {
         controls.setGravity(Gravity.CENTER);
         controls.setPadding(Ui.dp(context, 5), Ui.dp(context, 4), Ui.dp(context, 5), Ui.dp(context, 4));
         controls.setBackground(Ui.outlined(context, 0xd1222529, 20, 0x60ffffff));
-        previous = Ui.iconButton(context, Ui.Symbol.LEFT, "上一张", Ui.WHITE, 0xff343b44);
-        next = Ui.iconButton(context, Ui.Symbol.RIGHT, "下一张", Ui.WHITE, 0xff343b44);
+        previous = Ui.iconButton(context, Ui.Symbol.LEFT, L.pick("上一张","Previous"), Ui.WHITE, 0xff343b44);
+        next = Ui.iconButton(context, Ui.Symbol.RIGHT, L.pick("下一张","Next"), Ui.WHITE, 0xff343b44);
         controls.addView(previous, new LinearLayout.LayoutParams(buttonSize, buttonSize));
         page = Ui.text(context, "", 14, Ui.WHITE);
         page.setGravity(Gravity.CENTER);
@@ -104,6 +104,10 @@ final class HistoryViewer extends Dialog {
         });
         FrameLayout.LayoutParams controlLayout = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         controlLayout.bottomMargin = margin;
+        TextView star=Ui.action(context,L.pick("收藏","Favorite"),Ui.MINT,0xff33493c);controls.addView(star);
+        star.setOnClickListener(v->{Library.change(context,Library.history(context,files[index]),true);Library.toast(context,L.pick("已收藏","Favorited"));});
+        TextView pin=Ui.action(context,L.pick("贴屏","Pin"),Ui.WHITE,0xff33493c);controls.addView(pin);
+        pin.setOnClickListener(v->{CaptureService.pinItem(context,Library.history(context,files[index]));dismiss();});
         screen.addView(controls, controlLayout);
 
         if (Build.VERSION.SDK_INT >= 30) {
@@ -165,7 +169,7 @@ final class HistoryViewer extends Dialog {
             Bitmap bitmap = Shots.decode(file, width, height);
             image.post(() -> {
                 if (!isShowing() || wanted != request) return;
-                if (bitmap == null) message.setText("这张截图已被清理");
+                if (bitmap == null) message.setText(L.pick("这张截图已被清理","This screenshot is no longer available"));
                 else image.setImageBitmap(bitmap);
             });
         });

@@ -40,10 +40,25 @@ final class BrushColorPicker extends LinearLayout {
         hex = Ui.text(context, "", 12, Ui.WHITE);
         hex.setPadding(Ui.dp(context, 5), 0, 0, 0);
         row.addView(hex, new LayoutParams(0, -2, 1));
-        TextView apply = Ui.action(context, "使用此颜色", Ui.INK, Ui.MINT);
+        TextView apply = Ui.action(context, L.pick("使用此颜色","Use color"), Ui.INK, Ui.MINT);
         row.addView(apply);
         apply.setOnClickListener(v -> selected.accept(Color.HSVToColor(hsv)));
-        refreshColor();
+        android.content.SharedPreferences prefs=context.getSharedPreferences("brush",0);
+        TextView label=Ui.text(context,L.pick("自定义色格 · 轻点选中，保存可覆盖","Choose a swatch, then save the color"),12,Ui.WHITE);addView(label);
+        final int[] index={0};final View[] chips=new View[16];Runnable redraw=()->{
+            for(int i=0;i<16;i++)if(chips[i]!=null){
+                int c=prefs.getInt("slot"+i,Color.WHITE);chips[i].setBackground(Ui.outlined(context,c,5,i==index[0]?0xff36be72:0xff89998f));
+                chips[i].setSelected(i==index[0]);
+            }
+        };
+        for(int y=0;y<2;y++){LinearLayout line=new LinearLayout(context);addView(line);
+            for(int x=0;x<8;x++){int n=y*8+x;View chip=new View(context);chips[n]=chip;chip.setContentDescription(L.pick("色格 ","Color slot ")+(n+1));
+                LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,Ui.dp(context,23),1);cp.setMargins(2,2,2,2);line.addView(chip,cp);
+                chip.setOnClickListener(v->{index[0]=n;if(prefs.contains("slot"+n)){Color.colorToHSV(prefs.getInt("slot"+n,Color.WHITE),hsv);refreshColor();}redraw.run();});
+            }}
+        TextView save=Ui.action(context,L.pick("保存到所选色格","Save to slot"),Ui.MINT,0xff2b3d34);addView(save);
+        save.setOnClickListener(v->{prefs.edit().putInt("slot"+index[0],Color.HSVToColor(hsv)).apply();redraw.run();label.setText(L.pick("已保存到色格 ","Saved to slot ")+(index[0]+1));});
+        redraw.run();refreshColor();
     }
 
     private void refreshColor() {
@@ -64,7 +79,7 @@ final class BrushColorPicker extends LinearLayout {
             super(context);
             this.hueStrip = hueStrip;
             marker = Ui.dp(context, 5);
-            setContentDescription(hueStrip ? "色相" : "饱和度和亮度");
+            setContentDescription(hueStrip ? L.pick("色相","Hue") : L.pick("饱和度和亮度","Saturation and brightness"));
         }
 
         @Override protected void onSizeChanged(int width, int height, int previousWidth, int previousHeight) {

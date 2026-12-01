@@ -1,0 +1,20 @@
+package app.framecut.validation;
+import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
+import android.widget.TextView;
+import java.io.InputStream;
+import java.security.MessageDigest;
+public final class ShareSink extends Activity {
+    public void onCreate(Bundle state){super.onCreate(state);TextView result=new TextView(this);setContentView(result);
+        new Thread(()->{String report;
+            try{Uri uri=getIntent().getParcelableExtra(Intent.EXTRA_STREAM);if(uri==null||!"content".equals(uri.getScheme()))throw new Exception("URI missing");
+                MessageDigest digest=MessageDigest.getInstance("SHA-256");int n,count=0;byte[] buf=new byte[32768];
+                try(InputStream input=getContentResolver().openInputStream(uri)){while((n=input.read(buf))>0){digest.update(buf,0,n);count+=n;}}
+                StringBuilder hex=new StringBuilder();for(byte b:digest.digest())hex.append(String.format("%02x",b&255));
+                report="RECEIVED "+count+" "+hex;
+            }catch(Exception e){report="FAILED "+e.getClass().getSimpleName();}
+            final String line=report;runOnUiThread(()->result.setText(line));
+        }).start();}
+}

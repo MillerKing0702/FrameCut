@@ -99,7 +99,9 @@ final class Shots {
 
     private static void trim(Context context) {
         File[] files = list(context);
-        for (int i = limit(context); i < files.length; i++) delete(context, files[i]);
+        java.util.HashSet<String> held=new java.util.HashSet<>();
+        for(Library.Item item:Library.list(context))if(!item.text())held.add(item.value);
+        int kept=0;for(File file:files)if(!held.contains(uri(context,file).toString()) && ++kept>limit(context))delete(context,file);
     }
 
     static boolean delete(Context context, File file) {
@@ -110,22 +112,14 @@ final class Shots {
 
     static void exportToAlbum(Context context, File file) throws IOException {
         ContentResolver resolver = context.getContentResolver();
-        ContentValues values = new ContentValues();
-        values.put(MediaStore.Images.Media.DISPLAY_NAME, displayName(file));
-        values.put(MediaStore.Images.Media.MIME_TYPE, MIME);
-        values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/FrameCut");
-        values.put(MediaStore.Images.Media.IS_PENDING, 1);
-        Uri uri = resolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values);
-        if (uri == null) throw new IOException("Cannot create album item");
+        Uri uri=MobileRecording.output(context,displayName(file),MIME,false,"photoTree");
         boolean published = false;
         try {
             try (OutputStream stream = resolver.openOutputStream(uri)) {
                 if (stream == null) throw new IOException("Cannot open album item");
                 Files.copy(file.toPath(), stream);
             }
-            values.clear();
-            values.put(MediaStore.Images.Media.IS_PENDING, 0);
-            if (resolver.update(uri, values, null, null) != 1) throw new IOException("Cannot publish album item");
+            MobileRecording.ready(context,uri);
             published = true;
         } finally {
             if (!published) resolver.delete(uri, null, null);
@@ -178,6 +172,6 @@ final class Shots {
         }
         send.setClipData(clip);
         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        return Intent.createChooser(send, "分享截图");
+        return Intent.createChooser(send, L.pick("分享截图","Share screenshots"));
     }
 }

@@ -26,7 +26,7 @@ public final class ProjectionConsentActivity extends Activity {
         try {
             startActivityForResult(screenRequest(this), SCREEN_REQUEST);
         } catch (RuntimeException e) {
-            Toast.makeText(this, "请打开一帧截图重新授权", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, L.pick("请打开一帧截图重新授权","Open FrameCut to authorize again"), Toast.LENGTH_SHORT).show();
             deliver(null);
             finish();
         }

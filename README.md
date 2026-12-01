@@ -4,7 +4,7 @@
 
 ## 下载和使用
 
-已发布的 **v1.0.0** 包含 Windows 和 Android 两端。本分支的 Windows 源码为 **1.2**，可按下文在本地构建。Android 为 **1.0.0**。
+已发布的 **v1.0.0** 包含 Windows 和 Android 两端。本分支的 Windows 源码为 **1.2**，可按下文在本地构建。Android 为 **1.2**。
 
 | 平台 | 下载 | 第一次截图 |
 | --- | --- | --- |
@@ -23,7 +23,7 @@
 .\Windows\build.ps1
 ```
 
-**Android** 需要 JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。设置 `JAVA_HOME` 和 `ANDROID_HOME` 后运行以下命令，生成 `Android/dist/FrameCut-1.0.0.apk`。
+**Android** 需要 JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。设置 `JAVA_HOME` 和 `ANDROID_HOME` 后运行以下命令，生成 `Android/dist/FrameCut-1.2.apk`。
 
 ```powershell
 .\Android\build.ps1
