@@ -67,7 +67,7 @@ namespace FrameCutDesktop
                 case Keys.LWin: return "Win";
                 case Keys.Escape: return "Esc";
                 case Keys.Return: return "Enter";
-                case Keys.Space: return "空格";
+                case Keys.Space: return Words.Pick("空格", "Space");
                 case Keys.Left: return "←";
                 case Keys.Right: return "→";
             }
@@ -76,7 +76,7 @@ namespace FrameCutDesktop
 
         public override string ToString()
         {
-            return Count == 0 ? "未设置" : string.Join(" + ", keys.Select(KeyName));
+            return Count == 0 ? Words.Pick("未设置", "Unassigned") : string.Join(" + ", keys.Select(KeyName));
         }
     }
 
@@ -85,13 +85,14 @@ namespace FrameCutDesktop
         internal sealed class Entry
         {
             internal readonly Command Action;
-            internal readonly string Label;
+            private readonly string label;
+            internal string Label { get { return Words.Shortcut(label); } }
             internal readonly string Group;
             internal readonly Shortcut Default;
 
             internal Entry(Command action, string label, string group, params Keys[] keys)
             {
-                Action = action; Label = label; Group = group; Default = new Shortcut(keys);
+                Action = action; this.label = label; Group = group; Default = new Shortcut(keys);
             }
         }
 
@@ -128,7 +129,7 @@ namespace FrameCutDesktop
                         || (item.Action == Command.Capture && other.Group == "截图历史")
                         || (other.Action == Command.Capture && item.Group == "截图历史"))
                     && this[other.Action].Code == this[item.Action].Code);
-                if (duplicate != null) return "「" + item.Label + "」和「" + duplicate.Label + "」使用了相同快捷键。";
+                if (duplicate != null) return string.Format(Words.Pick("「{0}」和「{1}」使用了相同快捷键。", "{0} and {1} use the same shortcut."), item.Label, duplicate.Label);
             }
             return null;
         }
@@ -168,6 +169,7 @@ namespace FrameCutDesktop
             this.open = open;
             Apply(map);
             CreateHandle(new CreateParams { Caption = "FrameCut commands" });
+            Native.ChangeWindowMessageFilterEx(Handle, (uint)OpenMessage, 1, IntPtr.Zero);
             callback = HandleKeyboard;
             hook = SetWindowsHookEx(KeyboardLowLevel, callback, GetModuleHandle(null), 0);
         }

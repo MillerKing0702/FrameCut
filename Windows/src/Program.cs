@@ -11,9 +11,9 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("一帧截图")]
 [assembly: AssemblyProduct("FrameCut for Windows")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyInformationalVersion("1.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.2")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyInformationalVersion("1.1.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace FrameCutDesktop
@@ -21,12 +21,14 @@ namespace FrameCutDesktop
     internal static class Program
     {
         [STAThread]
-        private static void Main()
+        private static void Main(string[] args)
         {
+            if (Startup.HandleConfiguration(args)) return;
+            bool trayOnly = Array.IndexOf(args, "--tray") >= 0;
             bool first;
             using (var instance = new Mutex(true, @"Local\FrameCut.Windows", out first)) {
                 if (!first) {
-                    Native.PostMessage(new IntPtr(0xffff), ShortcutWindow.OpenMessage, IntPtr.Zero, IntPtr.Zero);
+                    if (!trayOnly) Native.PostMessage(new IntPtr(0xffff), ShortcutWindow.OpenMessage, IntPtr.Zero, IntPtr.Zero);
                     return;
                 }
 
@@ -36,11 +38,13 @@ namespace FrameCutDesktop
                     "FrameCut");
                 string pictures = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "FrameCut");
                 try {
-                    using (var context = new FrameCutApp(new ShotStorage(root, pictures))) {
+                    var storage = new ShotStorage(root, pictures);
+                    Words.Use(storage.Language);
+                    using (var context = new FrameCutApp(storage, trayOnly)) {
                         Application.Run(context);
                     }
                 } catch (Exception error) {
-                    MessageBox.Show("一帧截图无法运行。" + Environment.NewLine + error.Message, "一帧截图",
+                    MessageBox.Show(Words.Pick("一帧截图无法运行。", "FrameCut could not start.") + Environment.NewLine + error.Message, Words.Pick("一帧截图", "FrameCut"),
                         MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
@@ -61,10 +65,9 @@ namespace FrameCutDesktop
         private readonly List<PinnedShot> pins = new List<PinnedShot>();
         private CaptureOverlay editor;
         private SettingsWindow settings;
-        private int nextPinSlot;
         private bool exiting;
 
-        internal FrameCutApp(ShotStorage storage)
+        internal FrameCutApp(ShotStorage storage, bool trayOnly)
         {
             this.storage = storage;
             using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("FrameCut.ico"))
@@ -74,26 +77,26 @@ namespace FrameCutDesktop
             hotkey = new ShortcutWindow(storage.Shortcuts, CanRun, Run, ShowHistory);
             trayMenu = new ContextMenuStrip();
             captureItem = trayMenu.Items.Add("", null, delegate { CaptureNow(); }) as ToolStripMenuItem;
-            trayMenu.Items.Add("截图历史", null, delegate { ShowHistory(); });
+            trayMenu.Items.Add(Words.Pick("截图历史", "History"), null, delegate { ShowHistory(); });
             trayMenu.Items.Add(new ToolStripSeparator());
-            closeSelectedItem = trayMenu.Items.Add("取消选中贴图", null, delegate { CloseSelectedPins(); }) as ToolStripMenuItem;
-            closeAllItem = trayMenu.Items.Add("一键取消全部贴图", null, delegate { CloseAllPins(); }) as ToolStripMenuItem;
+            closeSelectedItem = trayMenu.Items.Add(Words.Pick("取消选中贴图", "Close selected pins"), null, delegate { CloseSelectedPins(); }) as ToolStripMenuItem;
+            closeAllItem = trayMenu.Items.Add(Words.Pick("一键取消全部贴图", "Close all pins"), null, delegate { CloseAllPins(); }) as ToolStripMenuItem;
             trayMenu.Items.Add(new ToolStripSeparator());
-            trayMenu.Items.Add("设置", null, delegate { ShowSettings(); });
-            trayMenu.Items.Add("退出", null, delegate { ExitThread(); });
-            tray = new NotifyIcon { Icon = appIcon, Text = "一帧截图", ContextMenuStrip = trayMenu, Visible = true };
+            trayMenu.Items.Add(Words.Pick("设置", "Settings"), null, delegate { ShowSettings(); });
+            trayMenu.Items.Add(Words.Pick("退出", "Quit"), null, delegate { ExitThread(); });
+            tray = new NotifyIcon { Icon = appIcon, Text = Words.Pick("一帧截图", "FrameCut"), ContextMenuStrip = trayMenu, Visible = true };
             tray.DoubleClick += delegate { ShowHistory(); };
             RefreshTray();
-            ShowHistory();
+            if (!trayOnly) ShowHistory();
         }
 
         private void RefreshTray()
         {
-            captureItem.Text = CaptionFor("截图", Command.Capture);
+            captureItem.Text = CaptionFor(Words.Pick("截图", "Capture"), Command.Capture);
             closeSelectedItem.Enabled = pins.Any(pin => pin.SelectedPin);
             closeAllItem.Enabled = pins.Count > 0;
-            closeSelectedItem.Text = CaptionFor("取消选中贴图", Command.CloseSelectedPins);
-            closeAllItem.Text = CaptionFor("一键取消全部贴图", Command.CloseAllPins);
+            closeSelectedItem.Text = CaptionFor(Words.Pick("取消选中贴图", "Close selected pins"), Command.CloseSelectedPins);
+            closeAllItem.Text = CaptionFor(Words.Pick("一键取消全部贴图", "Close all pins"), Command.CloseAllPins);
             home.UpdateShortcut(hotkey.Registered);
         }
 
@@ -141,24 +144,24 @@ namespace FrameCutDesktop
             if (exiting || editor != null) return;
             if (settings != null) { settings.Activate(); return; }
             ShowHistory();
-            using (var dialog = new SettingsWindow(storage.Shortcuts, storage.Limit, ApplySettings, appIcon, hotkey)) {
+            using (var dialog = new SettingsWindow(storage, ApplySettings, appIcon, hotkey)) {
                 settings = dialog;
                 dialog.ShowDialog(home);
                 settings = null;
             }
         }
 
-        private string ApplySettings(ShortcutMap requested, int limit)
+        private string ApplySettings(ShortcutMap requested, int limit, string folder, string language, bool smart, bool circles)
         {
             try {
-                storage.SaveSettings(requested, limit);
+                storage.SaveSettings(requested, limit, folder, language, smart, circles, storage.Palette);
                 hotkey.Apply(storage.Shortcuts);
                 home.Reload();
                 RefreshTray();
                 return null;
             } catch (Exception e) {
                 RefreshTray();
-                return "无法保存设置。" + e.Message;
+                return Words.Pick("无法保存设置。", "Could not save settings. ") + e.Message;
             }
         }
 
@@ -176,45 +179,45 @@ namespace FrameCutDesktop
             try {
                 if (waitForHiddenWindows) Native.DwmFlush();
                 frame = Native.GrabScreen(screen);
-                var overlay = new CaptureOverlay(frame, screen);
+                var overlay = new CaptureOverlay(frame, screen, storage);
                 frame = null;
                 editor = overlay;
-                overlay.FormClosed += delegate { CompleteCapture(overlay.Result, Screen.FromPoint(cursor).WorkingArea); };
+                overlay.FormClosed += delegate { CompleteCapture(overlay.Result); };
                 overlay.Show();
             } catch (Exception error) {
                 if (frame != null) frame.Dispose();
                 if (editor != null) { editor.Dispose(); editor = null; }
                 RestorePins();
                 if (reopen) ShowHistory();
-                Inform("截图失败", error.Message, ToolTipIcon.Warning);
+                Inform(Words.Pick("截图失败", "Capture failed"), error.Message, ToolTipIcon.Warning);
             }
         }
 
-        private void CompleteCapture(CaptureResult result, Rectangle area)
+        private void CompleteCapture(CaptureResult result)
         {
             editor = null;
             if (result == null) { if (!exiting) RestorePins(); return; }
             using (result.Image) {
                 if (exiting) return;
-                string title = "截图已保存";
-                string detail = "可在截图历史中查看。";
+                string title = Words.Pick("截图已保存", "Screenshot saved");
+                string detail = Words.Pick("可在截图历史中查看。", "Open History to view it.");
                 try {
                     SavedShot saved = storage.Save(result.Image);
                     home.Reload();
                     try {
                         if (result.Action == CaptureAction.Save) {
                             storage.Export(saved);
-                            detail = "已存放到图片文件夹和应用历史。";
+                            detail = storage.Pictures;
                         } else if (result.Action == CaptureAction.Copy) {
                             ShotStorage.CopyBitmap(result.Image);
-                            title = "已复制图片";
-                            detail = "截图副本已存入应用历史。";
+                            title = Words.Pick("已复制图片", "Image copied");
+                            detail = Words.Pick("截图副本已存入应用历史。", "A copy is available in History.");
                         } else {
-                            Pin(result.Image, area);
+                            Pin(result.Image, result.Bounds);
                             title = null;
                         }
                     } catch (Exception error) {
-                        Inform("已存入历史，输出未完成", error.Message, ToolTipIcon.Warning);
+                        Inform(Words.Pick("已存入历史，输出未完成", "Saved to History; output failed"), error.Message, ToolTipIcon.Warning);
                         title = null;
                     }
                     if (title != null) Inform(title, detail, ToolTipIcon.Info);
@@ -222,9 +225,9 @@ namespace FrameCutDesktop
                     // Copy and pin still work if storage is unavailable.
                     try {
                         if (result.Action == CaptureAction.Copy) ShotStorage.CopyBitmap(result.Image);
-                        else if (result.Action == CaptureAction.Pin) Pin(result.Image, area);
+                        else if (result.Action == CaptureAction.Pin) Pin(result.Image, result.Bounds);
                     } catch (Exception) { }
-                    Inform("无法保存截图历史", error.Message, ToolTipIcon.Warning);
+                    Inform(Words.Pick("无法保存截图历史", "Could not save to History"), error.Message, ToolTipIcon.Warning);
                 } finally {
                     RestorePins();
                 }
@@ -233,20 +236,13 @@ namespace FrameCutDesktop
 
         private void Pin(Bitmap source, Rectangle area)
         {
-            Rectangle fit = Theme.Fit(source.Size, new Rectangle(0, 0,
-                Math.Min(source.Width, 2048), Math.Min(source.Height, 2048)));
-            var copy = new Bitmap(fit.Width, fit.Height, PixelFormat.Format32bppRgb);
+            var copy = source.Clone(new Rectangle(Point.Empty, source.Size), source.PixelFormat);
             try {
-                using (var g = Graphics.FromImage(copy)) {
-                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    g.DrawImage(source, new Rectangle(Point.Empty, copy.Size));
-                }
-                var pin = new PinnedShot(copy, area, nextPinSlot++, CloseSelectedPins, CloseAllPins);
+                var pin = new PinnedShot(copy, area, CloseSelectedPins, CloseAllPins);
                 pins.Add(pin);
                 pin.SelectionChanged += delegate { RefreshTray(); };
                 pin.FormClosed += delegate {
                     pins.Remove(pin);
-                    if (pins.Count == 0) nextPinSlot = 0;
                     if (!exiting) RefreshTray();
                 };
                 RefreshTray();

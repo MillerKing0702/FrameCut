@@ -40,7 +40,7 @@ namespace FrameCutDesktop
             foreach (SavedShot image in selection) {
                 if (File.Exists(image.Path)) items.Add(await GetFile(image.Path));
             }
-            if (items.Count == 0) throw new IOException("所选截图已被清理。");
+            if (items.Count == 0) throw new IOException(Words.Pick("所选截图已被清理。", "The selected screenshots are no longer available."));
             if (form.IsDisposed || !form.Visible) return;
             var interop = (ShareInterop)WindowsRuntimeMarshal.GetActivationFactory(typeof(DataTransferManager));
             IntPtr handle = form.Handle;
@@ -60,7 +60,7 @@ namespace FrameCutDesktop
         private void SupplyFiles(DataTransferManager sender, DataRequestedEventArgs args)
         {
             if (files == null) return;
-            args.Request.Data.Properties.Title = "一帧截图";
+            args.Request.Data.Properties.Title = Words.Pick("一帧截图", "FrameCut");
             args.Request.Data.SetStorageItems(files, true);
             args.Request.Data.RequestedOperation = DataPackageOperation.Copy;
         }

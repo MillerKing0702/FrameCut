@@ -38,7 +38,7 @@ namespace FrameCutDesktop
             ResizeRedraw = true;
             BackColor = Theme.Paper;
             TabStop = true;
-            AccessibleName = "截图历史";
+            AccessibleName = Words.Pick("截图历史", "History");
             edgeScroll = new System.Windows.Forms.Timer { Interval = 20 };
             edgeScroll.Tick += delegate { ScrollDuringDrag(); };
         }
@@ -119,7 +119,7 @@ namespace FrameCutDesktop
             e.Graphics.Clear(Theme.Paper);
             base.OnPaint(e);
             if (shots.Length == 0) {
-                TextRenderer.DrawText(e.Graphics, "还没有截图\r\n按截图快捷键框选一张", Font, ClientRectangle, Theme.Muted,
+                TextRenderer.DrawText(e.Graphics, Words.Pick("还没有截图\r\n按截图快捷键框选一张", "No screenshots yet\r\nPress the capture shortcut to take one"), Font, ClientRectangle, Theme.Muted,
                     TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
                 return;
             }

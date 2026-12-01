@@ -24,6 +24,11 @@ namespace FrameCutDesktop
         [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong(IntPtr window, int index);
         [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] private static extern int SetWindowLong(IntPtr window, int index, int value);
 
+        // A normal desktop shortcut may reopen a copy already running as administrator.
+        // Only this parameter-free "show home" message crosses integrity levels.
+        [DllImport("user32.dll", SetLastError = true)]
+        internal static extern bool ChangeWindowMessageFilterEx(IntPtr window, uint message, uint action, IntPtr details);
+
         internal static bool IsForeground(Form form)
         {
             return form != null && form.IsHandleCreated && form.Handle == GetForegroundWindow();

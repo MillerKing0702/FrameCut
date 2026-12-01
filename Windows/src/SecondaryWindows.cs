@@ -19,7 +19,7 @@ namespace FrameCutDesktop
         internal bool SelectedPin { get; private set; }
         internal event EventHandler SelectionChanged;
 
-        internal PinnedShot(Bitmap bitmap, Rectangle area, int slot, Action closeSelected, Action closeAll)
+        internal PinnedShot(Bitmap bitmap, Rectangle bounds, Action closeSelected, Action closeAll)
         {
             this.bitmap = bitmap;
             AutoScaleMode = AutoScaleMode.None;
@@ -27,20 +27,14 @@ namespace FrameCutDesktop
             StartPosition = FormStartPosition.Manual;
             ShowInTaskbar = false;
             TopMost = true;
-            Text = "一帧截图 · 贴图";
+            Text = Words.Pick("一帧截图 · 贴图", "FrameCut · Pin");
             DoubleBuffered = true;
             BackColor = Color.FromArgb(18, 34, 28);
-            int w = Math.Min(area.Width, Math.Max(1, (int)(area.Width * 0.47)));
-            int h = Math.Min(area.Height, Math.Max(1, (int)(area.Height * 0.44)));
-            Rectangle photo = Theme.Fit(bitmap.Size, new Rectangle(0, 0, w, h));
-            int offset = (slot % 8) * 22;
-            Size size = new Size(Math.Max(62, photo.Width + 8), Math.Max(50, photo.Height + 8));
-            Bounds = new Rectangle(Math.Min(area.Right - size.Width, area.Left + 32 + offset),
-                Math.Min(area.Bottom - size.Height, area.Top + 54 + offset), size.Width, size.Height);
+            Bounds = bounds;
             menu = new ContextMenuStrip();
-            menu.Items.Add("关闭这张贴图", null, delegate { Close(); });
-            menu.Items.Add("取消选中贴图", null, delegate { closeSelected(); });
-            menu.Items.Add("一键取消全部贴图", null, delegate { closeAll(); });
+            menu.Items.Add(Words.Pick("关闭这张贴图", "Close this pin"), null, delegate { Close(); });
+            menu.Items.Add(Words.Pick("取消选中贴图", "Close selected pins"), null, delegate { closeSelected(); });
+            menu.Items.Add(Words.Pick("一键取消全部贴图", "Close all pins"), null, delegate { closeAll(); });
             ContextMenuStrip = menu;
         }
 
@@ -70,9 +64,8 @@ namespace FrameCutDesktop
             var g = e.Graphics;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             int border = Dp(3);
-            Rectangle inside = Rectangle.Inflate(ClientRectangle, -border, -border);
-            if (inside.Width > 0 && inside.Height > 0)
-                g.DrawImage(bitmap, Theme.Fit(bitmap.Size, inside));
+            if (ClientSize == bitmap.Size) g.DrawImageUnscaled(bitmap, Point.Empty);
+            else g.DrawImage(bitmap, ClientRectangle);
             using (var pen = new Pen(SelectedPin ? Theme.Red : Theme.Mint, border)) {
                 pen.Alignment = PenAlignment.Inset;
                 g.DrawRectangle(pen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
@@ -141,6 +134,30 @@ namespace FrameCutDesktop
             }
         }
 
+        private int wheelRemainder;
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            if (!SelectedPin || tracking) return;
+            wheelRemainder += e.Delta;
+            int steps = wheelRemainder / SystemInformation.MouseWheelScrollDelta;
+            if (steps == 0) return;
+            wheelRemainder %= SystemInformation.MouseWheelScrollDelta;
+            Point anchor = PointToScreen(e.Location);
+            Rectangle area = Screen.FromPoint(anchor).WorkingArea;
+            double upper = Math.Min(8, Math.Min(.9 * area.Width / bitmap.Width, .9 * area.Height / bitmap.Height));
+            double lower = Math.Min(upper, Math.Max(.125, Math.Min(1, Dp(48) / (double)Math.Max(bitmap.Width, bitmap.Height))));
+            double current = Width / (double)bitmap.Width;
+            if (steps > 0 && current >= upper || steps < 0 && current <= lower) return;
+            double scale = Math.Max(lower, Math.Min(upper, current * Math.Pow(1.15, steps)));
+            int width = Math.Max(1, (int)Math.Round(bitmap.Width * scale));
+            int height = Math.Max(1, (int)Math.Round(bitmap.Height * scale));
+            int left = anchor.X - (int)Math.Round(e.X * (double)width / Width);
+            int top = anchor.Y - (int)Math.Round(e.Y * (double)height / Height);
+            Bounds = new Rectangle(Theme.Clamp(left, area.Left, area.Right - width),
+                Theme.Clamp(top, area.Top, area.Bottom - height), width, height);
+        }
+
         private void ResizeFromCorner(int dx, int dy)
         {
             int x = horizontal > 0 ? initial.Left : initial.Right;
@@ -179,7 +196,7 @@ namespace FrameCutDesktop
         {
             this.shots = shots;
             this.index = index;
-            Text = "一帧截图 · 查看历史";
+            Text = Words.Pick("一帧截图 · 查看历史", "FrameCut · History");
             Font = Theme.Font(10f);
             AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.None;
@@ -191,13 +208,13 @@ namespace FrameCutDesktop
             DoubleBuffered = true;
             controls = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 WrapContents = false, BackColor = Color.FromArgb(29, 43, 38), Padding = new Padding(4) };
-            previous = Theme.Button("← 上一张", () => Navigate(-1));
-            next = Theme.Button("下一张 →", () => Navigate(1));
+            previous = Theme.Button(Words.Pick("← 上一张", "← Previous"), () => Navigate(-1));
+            next = Theme.Button(Words.Pick("下一张 →", "Next →"), () => Navigate(1));
             position = new Label { Width = 100, Height = 40, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Color.White };
             controls.Controls.Add(previous);
             controls.Controls.Add(position);
             controls.Controls.Add(next);
-            controls.Controls.Add(Theme.Button("关闭", Close));
+            controls.Controls.Add(Theme.Button(Words.Pick("关闭", "Close"), Close));
             Controls.Add(controls);
             LoadCurrent();
         }
@@ -237,7 +254,7 @@ namespace FrameCutDesktop
             if (photo != null) {
                 e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 e.Graphics.DrawImage(photo, Theme.Fit(photo.Size, ClientRectangle));
-            } else TextRenderer.DrawText(e.Graphics, "这张截图已被清理", Font, ClientRectangle,
+            } else TextRenderer.DrawText(e.Graphics, Words.Pick("这张截图已被清理", "This screenshot is no longer available"), Font, ClientRectangle,
                 Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
 

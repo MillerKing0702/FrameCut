@@ -27,7 +27,7 @@ namespace FrameCutDesktop
         {
             this.storage = storage;
             Icon = appIcon;
-            Text = "一帧截图";
+            Text = Words.Pick("一帧截图", "FrameCut");
             AutoScaleDimensions = new SizeF(96, 96);
             AutoScaleMode = AutoScaleMode.Dpi;
             StartPosition = FormStartPosition.CenterScreen;
@@ -55,7 +55,7 @@ namespace FrameCutDesktop
             header.Controls.Add(mark, 0, 0);
             var headingStack = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false,
                 FlowDirection = FlowDirection.TopDown, Margin = Padding.Empty };
-            var heading = new Label { Text = "一帧截图", Font = Theme.Font(17, FontStyle.Bold), ForeColor = Color.White,
+            var heading = new Label { Text = Words.Pick("一帧截图", "FrameCut"), Font = Theme.Font(17, FontStyle.Bold), ForeColor = Color.White,
                 AutoSize = true, Margin = new Padding(0, 0, 0, 2) };
             headingStack.Controls.Add(heading);
             shortcut = new Label { ForeColor = Theme.Mint, AutoSize = true, Margin = Padding.Empty };
@@ -63,8 +63,8 @@ namespace FrameCutDesktop
             header.Controls.Add(headingStack, 1, 0);
             var headerButtons = new FlowLayoutPanel { AutoSize = true, Anchor = AnchorStyles.Right,
                 FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
-            headerButtons.Controls.Add(Theme.Button("设置", settings));
-            var screenshot = Theme.Button("截图", capture);
+            headerButtons.Controls.Add(Theme.Button(Words.Pick("设置", "Settings"), settings));
+            var screenshot = Theme.Button(Words.Pick("截图", "Capture"), capture);
             screenshot.BackColor = Theme.Mint;
             headerButtons.Controls.Add(screenshot);
             header.Controls.Add(headerButtons, 2, 0);
@@ -76,12 +76,12 @@ namespace FrameCutDesktop
             listHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             listHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             listHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            var listTitle = new Label { Text = "截图历史", Font = Theme.Font(14, FontStyle.Bold), ForeColor = Theme.Ink,
+            var listTitle = new Label { Text = Words.Pick("截图历史", "History"), Font = Theme.Font(14, FontStyle.Bold), ForeColor = Theme.Ink,
                 AutoSize = true, Anchor = AnchorStyles.Left };
             listHeader.Controls.Add(listTitle, 0, 0);
             count = new Label { AutoSize = true, ForeColor = Theme.Muted, Anchor = AnchorStyles.Left, Margin = new Padding(10, 0, 0, 0) };
             listHeader.Controls.Add(count, 1, 0);
-            selectButton = Theme.Button("多选", () => gallery.SelectMode(!gallery.IsSelecting));
+            selectButton = Theme.Button(Words.Pick("多选", "Select"), () => gallery.SelectMode(!gallery.IsSelecting));
             selectButton.Anchor = AnchorStyles.Right;
             listHeader.Controls.Add(selectButton, 2, 0);
             layout.Controls.Add(listHeader, 0, 1);
@@ -97,7 +97,7 @@ namespace FrameCutDesktop
             footer.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             footer.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             help = new Label { Dock = DockStyle.Fill, AutoSize = true, ForeColor = Theme.Muted, Padding = new Padding(12, 8, 0, 8),
-                TextAlign = ContentAlignment.MiddleLeft, Text = "单击查看大图 · Ctrl 加点选 · 按住鼠标可拖选" };
+                TextAlign = ContentAlignment.MiddleLeft, Text = Words.Pick("单击查看大图 · Ctrl 加点选 · 按住鼠标可拖选", "Click to view · Ctrl-click to select · Drag to select a range") };
             footer.Controls.Add(help, 0, 0);
             selectionBar = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
                 Padding = new Padding(8), BackColor = Color.White };
@@ -105,14 +105,14 @@ namespace FrameCutDesktop
             selectionBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             selectionBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             selectionBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            deleteButton = Theme.Button("删除", DeleteSelection);
+            deleteButton = Theme.Button(Words.Pick("删除", "Delete"), DeleteSelection);
             deleteButton.ForeColor = Color.FromArgb(160, 40, 52);
             deleteButton.Anchor = AnchorStyles.Left;
             deleteButton.Margin = new Padding(0);
             selectionBar.Controls.Add(deleteButton, 0, 0);
             selected = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Theme.Ink };
             selectionBar.Controls.Add(selected, 1, 0);
-            shareButton = Theme.Button("分享", ShareSelection, true);
+            shareButton = Theme.Button(Words.Pick("分享", "Share"), ShareSelection, true);
             shareButton.Anchor = AnchorStyles.Right;
             shareButton.Margin = new Padding(0);
             selectionBar.Controls.Add(shareButton, 2, 0);
@@ -131,7 +131,7 @@ namespace FrameCutDesktop
         internal void UpdateShortcut(bool registered)
         {
             Shortcut capture = storage.Shortcuts[Command.Capture];
-            shortcut.Text = !registered ? "快捷键暂不可用" : capture.Count == 0 ? "截图快捷键未设置" : capture + "  全局截图";
+            shortcut.Text = !registered ? Words.Pick("快捷键暂不可用", "Capture shortcuts unavailable") : capture.Count == 0 ? Words.Pick("截图快捷键未设置", "Capture shortcut unassigned") : capture + Words.Pick("  全局截图", "  Global capture");
         }
 
         internal bool Viewing { get { return viewer != null; } }
@@ -156,8 +156,8 @@ namespace FrameCutDesktop
             int number = gallery.SelectedShots().Length;
             selectionBar.Visible = gallery.IsSelecting;
             help.Visible = !gallery.IsSelecting;
-            selectButton.Text = gallery.IsSelecting ? "取消选择" : "多选";
-            selected.Text = "已选 " + number + " 张";
+            selectButton.Text = gallery.IsSelecting ? Words.Pick("取消选择", "Cancel selection") : Words.Pick("多选", "Select");
+            selected.Text = string.Format(Words.Pick("已选 {0} 张", "{0} selected"), number);
             shareButton.Enabled = number > 0 && !sharing;
             deleteButton.Enabled = number > 0;
         }
@@ -166,16 +166,16 @@ namespace FrameCutDesktop
         {
             SavedShot[] images = gallery.SelectedShots();
             if (images.Length == 0) return;
-            if (MessageBox.Show(this, "删除选中的 " + images.Length + " 张历史截图？", "一帧截图",
+            if (MessageBox.Show(this, string.Format(Words.Pick("删除选中的 {0} 张历史截图？", "Delete {0} selected screenshots from history?"), images.Length), "一帧截图",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             int failed = 0;
             foreach (SavedShot shot in images) {
-                try { File.Delete(shot.Path); }
+                try { using (UserFiles.Enter()) File.Delete(shot.Path); }
                 catch (IOException) { failed++; }
                 catch (UnauthorizedAccessException) { failed++; }
             }
             Reload();
-            if (failed > 0) MessageBox.Show(this, failed + " 张截图删除失败。", "一帧截图");
+            if (failed > 0) MessageBox.Show(this, string.Format(Words.Pick("{0} 张截图删除失败。", "Failed to delete {0} screenshots."), failed), "一帧截图");
         }
 
         private async void ShareSelection()
@@ -190,9 +190,9 @@ namespace FrameCutDesktop
                 if (IsDisposed) return;
                 try {
                     ShotStorage.CopyFiles(images);
-                    MessageBox.Show(this, "Windows 分享面板未能打开。已把选中的图片文件放进剪贴板，可以在目标应用中粘贴。", "一帧截图");
+                    MessageBox.Show(this, Words.Pick("Windows 分享面板未能打开。已把选中的图片文件放进剪贴板，可以在目标应用中粘贴。", "Windows sharing is unavailable. The selected files have been copied to the clipboard."), Words.Pick("一帧截图", "FrameCut"));
                 } catch (Exception) {
-                    MessageBox.Show(this, "无法分享所选截图。" + Environment.NewLine + error.Message, "一帧截图");
+                    MessageBox.Show(this, Words.Pick("无法分享所选截图。", "Could not share the selected screenshots.") + Environment.NewLine + error.Message, Words.Pick("一帧截图", "FrameCut"));
                 }
             } finally {
                 sharing = false;
