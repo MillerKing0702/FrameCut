@@ -82,6 +82,30 @@ namespace FrameCutDesktop
             }
         }
 
+        private static void VerifyUserStorage()
+        {
+            // An administrator task must be able to create AND atomically replace settings under normal-user rights.
+            // Exercise the actual preference writer without touching the user's existing preferences or history.
+            using (UserFiles.Enter()) {
+                string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "FrameCut", "setup-" + Guid.NewGuid().ToString("N"));
+                try {
+                    var check = new ShotStorage(path, path);
+                    check.SavePalette(check.Palette);
+                    var changed = (int[])check.Palette.Clone();
+                    changed[0] = 0x246abc;
+                    check.SavePalette(changed);
+                    if (new ShotStorage(path, path).Palette[0] != changed[0])
+                        throw new IOException("FrameCut could not verify the saved settings.");
+                } finally {
+                    if (Directory.Exists(path)) {
+                        File.Delete(Path.Combine(path,"settings.txt"));
+                        Directory.Delete(path,false);
+                    }
+                }
+            }
+        }
+
         private static void InstallApprovedCopy()
         {
             // The scheduled task may only execute this fixed executable under an administrator-owned directory.
@@ -131,7 +155,10 @@ namespace FrameCutDesktop
                         !new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
                         throw new UnauthorizedAccessException(Words.Pick("请使用当前管理员账户确认。", "Confirm using the same administrator account."));
                 }
-                if (args[0] == "--enable-admin-logon") InstallApprovedCopy();
+                if (args[0] == "--enable-admin-logon") {
+                    VerifyUserStorage();
+                    InstallApprovedCopy();
+                }
                 dynamic service = Connect();
                 dynamic root = service.GetFolder("\\");
                 if (args[0] == "--disable-admin-logon") root.DeleteTask(TaskName, 0);

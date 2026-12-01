@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace FrameCutDesktop
@@ -28,7 +29,8 @@ namespace FrameCutDesktop
             ShowInTaskbar = false;
             TopMost = true;
             Text = Words.Pick("一帧截图 · 贴图", "FrameCut · Pin");
-            DoubleBuffered = true;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Opaque, true);
             BackColor = Color.FromArgb(18, 34, 28);
             Bounds = bounds;
             menu = new ContextMenuStrip();
@@ -49,6 +51,38 @@ namespace FrameCutDesktop
             }
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WindowPosition
+        {
+            internal IntPtr Window, After;
+            internal int X, Y, Width, Height;
+            internal uint Flags;
+        }
+
+        protected override void WndProc(ref Message message)
+        {
+            const int wmWindowPosChanging = 0x46;
+            const uint noSize = 1, noCopyBits = 0x100;
+            if (message.Msg == wmWindowPosChanging && message.LParam != IntPtr.Zero) {
+                var position = (WindowPosition)Marshal.PtrToStructure(message.LParam, typeof(WindowPosition));
+                if ((position.Flags & noSize) == 0) {
+                    position.Flags |= noCopyBits;
+                    Marshal.StructureToPtr(position, message.LParam, false);
+                }
+            }
+            base.WndProc(ref message);
+        }
+
+        private void ResizePin(Rectangle target)
+        {
+            if (target == Bounds) return;
+            Bounds = target;
+            // A scaled bitmap changes every client pixel, including the previous selection border.
+            // Complete the full back-buffer before the next wheel or corner-drag event.
+            Invalidate();
+            Update();
+        }
+
         internal void SetSelected(bool selected)
         {
             if (SelectedPin == selected) return;
@@ -62,7 +96,8 @@ namespace FrameCutDesktop
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.InterpolationMode = InterpolationMode.Bilinear;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
             int border = Dp(3);
             if (ClientSize == bitmap.Size) g.DrawImageUnscaled(bitmap, Point.Empty);
             else g.DrawImage(bitmap, ClientRectangle);
@@ -154,8 +189,8 @@ namespace FrameCutDesktop
             int height = Math.Max(1, (int)Math.Round(bitmap.Height * scale));
             int left = anchor.X - (int)Math.Round(e.X * (double)width / Width);
             int top = anchor.Y - (int)Math.Round(e.Y * (double)height / Height);
-            Bounds = new Rectangle(Theme.Clamp(left, area.Left, area.Right - width),
-                Theme.Clamp(top, area.Top, area.Bottom - height), width, height);
+            ResizePin(new Rectangle(Theme.Clamp(left, area.Left, area.Right - width),
+                Theme.Clamp(top, area.Top, area.Bottom - height), width, height));
         }
 
         private void ResizeFromCorner(int dx, int dy)
@@ -172,7 +207,7 @@ namespace FrameCutDesktop
             factor = Math.Max(minimum, Math.Min(maximum, factor));
             int width = (int)Math.Round(w * factor);
             int height = (int)Math.Round(h * factor);
-            Bounds = new Rectangle(horizontal > 0 ? x : x - width, vertical > 0 ? y : y - height, width, height);
+            ResizePin(new Rectangle(horizontal > 0 ? x : x - width, vertical > 0 ? y : y - height, width, height));
         }
 
         protected override void Dispose(bool disposing)

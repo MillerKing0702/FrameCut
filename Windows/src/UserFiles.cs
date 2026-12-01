@@ -5,24 +5,59 @@ using System.Security.Principal;
 
 namespace FrameCutDesktop
 {
-    // The elevated capture process uses the user's filtered token for history, preferences and exports.
     internal static class UserFiles
     {
+        // UAC's linked token can be identification-only. Derive a standard-user token from
+        // our own process instead. This token is used exclusively for personal file I/O.
+        private static readonly Lazy<WindowsIdentity> fileIdentity = new Lazy<WindowsIdentity>(CreateIdentity);
         [DllImport("advapi32.dll", SetLastError = true)]
-        private static extern bool GetTokenInformation(IntPtr token, int kind, out IntPtr data, int size, out int used);
+        private static extern bool SaferCreateLevel(uint scope, uint level, uint flags, out IntPtr handle, IntPtr reserved);
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool SaferComputeTokenFromLevel(IntPtr level, IntPtr original, out IntPtr reduced, uint flags, IntPtr reserved);
+        [DllImport("advapi32.dll")] private static extern bool SaferCloseLevel(IntPtr level);
         [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Label { internal IntPtr Sid; internal uint Attributes; }
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool SetTokenInformation(IntPtr token, int kind, ref Label label, int length);
+
+        private static WindowsIdentity CreateIdentity()
+        {
+            const uint machine = 1, normalUser = 0x20000, open = 1;
+            IntPtr level;
+            if (!SaferCreateLevel(machine, normalUser, open, out level, IntPtr.Zero))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            try {
+                IntPtr reduced;
+                if (!SaferComputeTokenFromLevel(level, IntPtr.Zero, out reduced, 0, IntPtr.Zero))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                try {
+                    var medium = new SecurityIdentifier("S-1-16-8192");
+                    byte[] bytes = new byte[medium.BinaryLength];
+                    medium.GetBinaryForm(bytes, 0);
+                    var pin = GCHandle.Alloc(bytes, GCHandleType.Pinned);
+                    try {
+                        var label = new Label { Sid = pin.AddrOfPinnedObject(), Attributes = 0x20 };
+                        if (!SetTokenInformation(reduced, 25, ref label, Marshal.SizeOf(typeof(Label)) + bytes.Length))
+                            throw new Win32Exception(Marshal.GetLastWin32Error());
+                    } finally { pin.Free(); }
+                    var identity = new WindowsIdentity(reduced);
+                    if (new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) {
+                        identity.Dispose();
+                        throw new UnauthorizedAccessException("Could not restrict access to user files.");
+                    }
+                    return identity;
+                } finally { CloseHandle(reduced); }
+            } finally { SaferCloseLevel(level); }
+        }
 
         internal static IDisposable Enter()
         {
-            using (var identity = WindowsIdentity.GetCurrent()) {
-                if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) return null;
-                IntPtr linked;
-                int used;
-                if (!GetTokenInformation(identity.Token, 19, out linked, IntPtr.Size, out used))
-                    throw new Win32Exception(Marshal.GetLastWin32Error());
-                try { return WindowsIdentity.Impersonate(linked); }
-                finally { CloseHandle(linked); }
+            using (var current = WindowsIdentity.GetCurrent()) {
+                if (!new WindowsPrincipal(current).IsInRole(WindowsBuiltInRole.Administrator)) return null;
             }
+            return fileIdentity.Value.Impersonate();
         }
     }
 }

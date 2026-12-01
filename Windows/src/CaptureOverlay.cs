@@ -56,7 +56,7 @@ namespace FrameCutDesktop
             if (storage.DetectWindows) regions = new WindowRegions(screen, this, delegate {
                 if (gesture == Gesture.None) UpdateHover(PointToClient(Cursor.Position));
             }, frame);
-            hint = regions == null ? Words.Pick("拖动框选    Esc 取消", "Drag to select    Esc to cancel") : Words.Pick("单击选择高亮区域    拖动自由框选    Esc 取消", "Click a region    Drag to select    Esc to cancel");
+            hint = regions == null ? Words.Pick("拖动框选    Esc 取消", "Drag to select    Esc to cancel") : Words.Pick("单击选框 · 滚轮切换层级 · 拖动自由框选 · Esc 取消", "Click to select · Wheel for parent/detail · Drag to draw · Esc to cancel");
             this.frame = frame;
             this.screen = screen;
             AutoScaleMode = AutoScaleMode.None;
@@ -99,13 +99,7 @@ namespace FrameCutDesktop
             AddColor(Words.Pick("绿色", "Green"), Color.FromArgb(55, 219, 146));
             AddColor(Words.Pick("白色", "White"), Color.White);
             brushMenu.Items.Add(Words.Pick("自定义颜色…", "Custom color…"), null, delegate {
-                using (var picker = new PaletteWindow(storage, customColor)) {
-                    if (picker.ShowDialog(this) == DialogResult.OK) {
-                        mosaic = false;
-                        ink = customColor = picker.Chosen;
-                        SetDrawing(true);
-                    }
-                }
+                BeginInvoke((Action)ChooseColor);
             });
             brushMenu.Items.Add(Words.Pick("马赛克", "Mosaic"), null, delegate { mosaic = true; SetDrawing(true); });
             brushMenu.Items.Add(new ToolStripSeparator());
@@ -146,6 +140,25 @@ namespace FrameCutDesktop
                 e.Graphics.DrawLine(pen, 0, 3, 0, 11);
             }
             e.Graphics.Restore(state);
+        }
+
+        private void ChooseColor()
+        {
+            if (IsDisposed || Disposing) return;
+            using (var picker = new ColorDialog { FullOpen = true, AllowFullOpen = true, AnyColor = true,
+                Color = customColor, CustomColors = (int[])storage.Palette.Clone() }) {
+                if (picker.ShowDialog(this) != DialogResult.OK) return;
+                ink = customColor = picker.Color;
+                mosaic = false;
+                SetDrawing(true);
+                int[] slots = picker.CustomColors;
+                if (System.Linq.Enumerable.SequenceEqual(slots, storage.Palette)) return;
+                try { storage.SavePalette(slots); }
+                catch (Exception e) {
+                    MessageBox.Show(this, Words.Pick("颜色已选中，但调色板保存失败。", "Color selected, but the palette could not be saved.")
+                        + Environment.NewLine + e.Message, "FrameCut");
+                }
+            }
         }
 
         private void AddColor(string name, Color color)
@@ -204,6 +217,17 @@ namespace FrameCutDesktop
             if (regions == null || !selection.IsEmpty) return;
             Rectangle next = regions.At(p);
             ChangeHover(next);
+        }
+
+        private int wheelDelta;
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            if (regions==null || gesture!=Gesture.None || !selection.IsEmpty) return;
+            wheelDelta+=e.Delta;
+            int steps=wheelDelta/SystemInformation.MouseWheelScrollDelta;
+            wheelDelta%=SystemInformation.MouseWheelScrollDelta;
+            if (steps!=0) ChangeHover(regions.Step(e.Location,hover,steps));
         }
 
         private void ChangeHover(Rectangle next)
@@ -483,6 +507,7 @@ namespace FrameCutDesktop
         {
             if (disposing) {
                 if (hintFont != null) hintFont.Dispose();
+                if (regions != null) regions.Dispose();
                 frame.Dispose();
                 toolTip.Dispose();
                 foreach (ToolStripItem item in brushMenu.Items)

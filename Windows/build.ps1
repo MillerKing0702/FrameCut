@@ -1,4 +1,7 @@
-param([string]$OutputExe = (Join-Path $PSScriptRoot 'dist\FrameCut.exe'))
+param(
+    [string]$OutputExe = (Join-Path $PSScriptRoot 'dist\FrameCut.exe'),
+    [switch]$CheckInteractions
+)
 
 $ErrorActionPreference = 'Stop'
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
@@ -23,6 +26,10 @@ $references = @(
 foreach ($file in @($compiler) + $references) {
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Required Windows developer file was not found: $file" }
 }
+if ($CheckInteractions) {
+    # Tests own visible synthetic windows, a test profile and a temporary executable.
+    $OutputExe = Join-Path ([IO.Path]::GetTempPath()) ("FrameCut-check-" + [guid]::NewGuid().ToString('N') + ".exe")
+}
 $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputExe)
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $output) | Out-Null
 $icon = Join-Path $PSScriptRoot 'FrameCut.ico'
@@ -31,6 +38,16 @@ $sources = (Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src') -Filter '
 $options = @('/nologo', '/target:winexe', '/platform:anycpu', '/optimize+', '/codepage:65001',
     "/out:$output", "/win32manifest:$manifest", "/win32icon:$icon", "/resource:$icon,FrameCut.ico")
 $options += $references | ForEach-Object { "/reference:$_" }
+if ($CheckInteractions) {
+    $sources = @($sources) + (Join-Path $PSScriptRoot 'tests\InteractionTest.cs')
+    $options += @('/target:exe', '/main:InteractionTest', "/reference:$framework\WPF\PresentationCore.dll",
+        "/reference:$framework\WPF\PresentationFramework.dll", "/reference:$framework\System.Xaml.dll")
+}
 & $compiler @options @sources
 if ($LASTEXITCODE -ne 0) { throw "Compilation failed with exit code $LASTEXITCODE" }
-Get-Item -LiteralPath $output | Select-Object FullName,Length
+if ($CheckInteractions) {
+    try {
+        & $output
+        if ($LASTEXITCODE -ne 0) { throw "Interaction checks failed ($LASTEXITCODE)" }
+    } finally { Remove-Item -LiteralPath $output -ErrorAction SilentlyContinue }
+} else { Get-Item -LiteralPath $output | Select-Object FullName,Length }
