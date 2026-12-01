@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="capture_icon_surface">#174237</color>
+    <color name="capture_icon_outline">#102C25</color>
+    <color name="capture_icon_rim">#ECFFF3</color>
+    <color name="capture_icon_glyph">#F7FFF9</color>
+    <color name="capture_icon_dot">#C7F58E</color>
+</resources>

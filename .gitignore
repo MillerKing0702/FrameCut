@@ -1,0 +1,12 @@
+build/
+dist/
+.vs/
+*.user
+local.properties
+Signing/
+*.p12
+*.jks
+*.keystore
+password.txt
+*.pdb
+*.log

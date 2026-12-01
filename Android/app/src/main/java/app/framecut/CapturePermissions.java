@@ -1,0 +1,241 @@
+package app.framecut;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.NotificationManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.PowerManager;
+import android.provider.Settings;
+import android.util.Log;
+import android.view.Gravity;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+final class CapturePermissions {
+    private static final int OVERLAY = 301;
+    private static final int NOTIFICATIONS = 302;
+    private static final int BATTERY = 303;
+    private static final int PROJECTION = 304;
+    private final Activity activity;
+    private final SharedPreferences preferences;
+    private boolean bulk;
+    private int waiting;
+    private AlertDialog panel;
+    private LinearLayout rows;
+
+    CapturePermissions(Activity activity, Bundle state) {
+        this.activity = activity;
+        preferences = activity.getPreferences(Context.MODE_PRIVATE);
+        if (state != null) {
+            bulk = state.getBoolean("permission_bulk");
+            waiting = state.getInt("permission_waiting");
+        }
+    }
+
+    static boolean allowsBackground(Context context) {
+        return context.getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(context.getPackageName());
+    }
+
+    void save(Bundle state) {
+        state.putBoolean("permission_bulk", bulk);
+        state.putInt("permission_waiting", waiting);
+    }
+
+    void startOnFirstOpen() {
+        if (preferences.getBoolean("permission_setup_seen", false) || waiting != 0) return;
+        preferences.edit().putBoolean("permission_setup_seen", true).apply();
+        requestAll();
+    }
+
+    void requestAll() {
+        if (waiting != 0) return;
+        bulk = true;
+        advance(OVERLAY);
+    }
+
+    void enableCapture() {
+        if (waiting != 0) return;
+        if (!Settings.canDrawOverlays(activity)) {
+            requestAll();
+        } else if (!CaptureService.hasProjection()) {
+            request(PROJECTION);
+        }
+    }
+
+    private void advance(int first) {
+        for (int step = first; step <= PROJECTION; step++) {
+            if (!granted(step) && (step != PROJECTION || granted(OVERLAY)) && request(step)) return;
+        }
+        bulk = false;
+        if (granted(OVERLAY) && !CaptureService.isRunning()) startFloating(null);
+        refreshPanel();
+    }
+
+    private boolean granted(int step) {
+        switch (step) {
+            case OVERLAY: return Settings.canDrawOverlays(activity);
+            case NOTIFICATIONS: return activity.getSystemService(NotificationManager.class).areNotificationsEnabled();
+            case BATTERY: return allowsBackground(activity);
+            case PROJECTION: return CaptureService.hasProjection();
+            default: return false;
+        }
+    }
+
+    private boolean request(int step) {
+        waiting = step;
+        try {
+            switch (step) {
+                case OVERLAY:
+                    activity.startActivityForResult(appSetting(Settings.ACTION_MANAGE_OVERLAY_PERMISSION), step);
+                    break;
+                case NOTIFICATIONS:
+                    askNotifications();
+                    break;
+                case BATTERY:
+                    try {
+                        activity.startActivityForResult(appSetting(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS), step);
+                    } catch (RuntimeException e) {
+                        activity.startActivityForResult(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS), step);
+                    }
+                    break;
+                case PROJECTION:
+                    activity.startActivityForResult(ProjectionConsentActivity.screenRequest(activity), step);
+                    break;
+                default:
+                    throw new IllegalArgumentException("Unknown permission step");
+            }
+            return true;
+        } catch (RuntimeException e) {
+            waiting = 0;
+            Log.w("FrameCut", "Cannot open permission screen", e);
+            toast("无法打开该权限的系统页面");
+            return false;
+        }
+    }
+
+    private void askNotifications() {
+        boolean tried = preferences.getBoolean("notification_asked", false);
+        if (Build.VERSION.SDK_INT >= 33
+                && activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                && (!tried || activity.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))) {
+            preferences.edit().putBoolean("notification_asked", true).apply();
+            activity.requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATIONS);
+        } else {
+            activity.startActivityForResult(notificationSettings(), NOTIFICATIONS);
+        }
+    }
+
+    void onActivityResult(int request, int result, Intent data) {
+        if (request != waiting || request < OVERLAY || request > PROJECTION) return;
+        waiting = 0;
+        if (request == PROJECTION && granted(OVERLAY)) {
+            startFloating(result == Activity.RESULT_OK ? data : null);
+            bulk = false;
+        }
+        if (bulk) advance(request + 1);
+        refreshPanel();
+    }
+
+    void onRequestPermissionsResult(int request) {
+        if (request == NOTIFICATIONS) onActivityResult(request, Activity.RESULT_OK, null);
+    }
+
+    private void startFloating(Intent consent) {
+        try {
+            activity.startForegroundService(new Intent(activity, CaptureService.class).putExtra(CaptureService.CONSENT, consent));
+        } catch (RuntimeException e) {
+            Log.w("FrameCut", "Cannot enable floating tool", e);
+            toast("无法开启悬浮工具，请重试");
+        }
+    }
+
+    void showPanel() {
+        ScrollView scroll = new ScrollView(activity);
+        rows = Ui.stack(activity);
+        int padding = Ui.dp(activity, 20);
+        rows.setPadding(padding, Ui.dp(activity, 5), padding, Ui.dp(activity, 12));
+        scroll.addView(rows);
+        panel = new AlertDialog.Builder(activity).setTitle("权限与后台")
+                .setView(scroll).setNegativeButton("关闭", null)
+                .setPositiveButton("一键申请", (dialog, which) -> requestAll()).create();
+        panel.show();
+        refreshPanel();
+    }
+
+    void refreshPanel() {
+        if (panel == null || !panel.isShowing()) return;
+        rows.removeAllViews();
+        addRow("悬浮窗", granted(OVERLAY) ? "已允许" : "未允许", "管理",
+                () -> openSetting(appSetting(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)));
+        addRow("屏幕捕获", granted(PROJECTION) ? "本次已授权" : "未授权", granted(PROJECTION) ? "结束授权" : "授权",
+                this::manageProjection);
+        addRow("通知", granted(NOTIFICATIONS) ? "已允许" : "未允许", "管理",
+                () -> openSetting(notificationSettings()));
+        addRow("后台驻留", granted(BATTERY) ? "已允许 · 锁屏待机" : "未允许 · 离开应用即停止", "管理",
+                () -> {
+                    if (granted(BATTERY)) openSetting(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                    else if (waiting == 0) request(BATTERY);
+                });
+        if ("vivo".equalsIgnoreCase(Build.MANUFACTURER) || "iqoo".equalsIgnoreCase(Build.BRAND)) {
+            addRow("OriginOS 后台设置", "在系统应用详情中管理", "打开",
+                    () -> openSetting(appSetting(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)));
+        }
+    }
+
+    private void manageProjection() {
+        if (granted(PROJECTION)) {
+            activity.startService(new Intent(activity, CaptureService.class).setAction(CaptureService.END_PROJECTION));
+        } else if (!granted(OVERLAY)) {
+            requestAll();
+        } else if (waiting == 0) {
+            request(PROJECTION);
+        }
+    }
+
+    private void addRow(String title, String status, String action, Runnable clicked) {
+        LinearLayout row = new LinearLayout(activity);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, Ui.dp(activity, 6), 0, Ui.dp(activity, 6));
+        rows.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout words = Ui.stack(activity);
+        row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        words.addView(Ui.text(activity, title, 16, Ui.INK));
+        TextView description = Ui.text(activity, status, 12, Ui.MUTED);
+        description.setPadding(0, Ui.dp(activity, 5), 0, 0);
+        words.addView(description);
+        TextView button = Ui.action(activity, action, Ui.GREEN, 0xffe5ede7);
+        button.setContentDescription(title + " · " + action);
+        row.addView(button);
+        button.setOnClickListener(v -> clicked.run());
+    }
+
+    private Intent appSetting(String action) {
+        return new Intent(action, Uri.parse("package:" + activity.getPackageName()));
+    }
+
+    private Intent notificationSettings() {
+        return new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, activity.getPackageName());
+    }
+
+    private void openSetting(Intent intent) {
+        try {
+            activity.startActivity(intent);
+        } catch (RuntimeException e) {
+            toast("请在系统应用设置中管理该权限");
+        }
+    }
+
+    private void toast(String message) {
+        Toast.makeText(activity, message, Toast.LENGTH_SHORT).show();
+    }
+}

@@ -1,0 +1,76 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
+
+namespace FrameCutDesktop
+{
+    internal sealed class DesktopShare : IDisposable
+    {
+        [ComImport, Guid("3A3DCD6C-3EAB-43DC-BCDE-45671CE800C8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface ShareInterop
+        {
+            IntPtr GetForWindow(IntPtr window, ref Guid iid);
+            void ShowShareUIForWindow(IntPtr window);
+        }
+
+        private DataTransferManager manager;
+        private IntPtr owner;
+        private IStorageItem[] files;
+
+        private static Task<StorageFile> GetFile(string path)
+        {
+            var completion = new TaskCompletionSource<StorageFile>();
+            var operation = StorageFile.GetFileFromPathAsync(path);
+            operation.Completed = delegate(Windows.Foundation.IAsyncOperation<StorageFile> result, Windows.Foundation.AsyncStatus status) {
+                try { completion.SetResult(result.GetResults()); }
+                catch (Exception error) { completion.SetException(error); }
+            };
+            return completion.Task;
+        }
+
+        internal async Task Show(Form form, SavedShot[] selection)
+        {
+            var items = new List<IStorageItem>();
+            foreach (SavedShot image in selection) {
+                if (File.Exists(image.Path)) items.Add(await GetFile(image.Path));
+            }
+            if (items.Count == 0) throw new IOException("所选截图已被清理。");
+            if (form.IsDisposed || !form.Visible) return;
+            var interop = (ShareInterop)WindowsRuntimeMarshal.GetActivationFactory(typeof(DataTransferManager));
+            IntPtr handle = form.Handle;
+            if (manager == null || owner != handle) {
+                Dispose();
+                var iid = new Guid("A5CAEE9B-8708-49D1-8D36-67D25A8DA00C");
+                IntPtr pointer = interop.GetForWindow(handle, ref iid);
+                try { manager = (DataTransferManager)Marshal.GetObjectForIUnknown(pointer); }
+                finally { Marshal.Release(pointer); }
+                manager.DataRequested += SupplyFiles;
+                owner = handle;
+            }
+            files = items.ToArray();
+            interop.ShowShareUIForWindow(handle);
+        }
+
+        private void SupplyFiles(DataTransferManager sender, DataRequestedEventArgs args)
+        {
+            if (files == null) return;
+            args.Request.Data.Properties.Title = "一帧截图";
+            args.Request.Data.SetStorageItems(files, true);
+            args.Request.Data.RequestedOperation = DataPackageOperation.Copy;
+        }
+
+        public void Dispose()
+        {
+            if (manager != null) manager.DataRequested -= SupplyFiles;
+            manager = null;
+            files = null;
+            owner = IntPtr.Zero;
+        }
+    }
+}

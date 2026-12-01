@@ -1,0 +1,272 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+namespace FrameCutDesktop
+{
+    internal enum Command
+    {
+        Capture, CloseSelectedPins, CloseAllPins,
+        SaveCapture, CopyCapture, PinCapture, ToggleBrush, UndoInk, CancelCapture,
+        PreviousImage, NextImage, CloseViewer, SelectHistory, ClearHistorySelection
+    }
+
+    internal sealed class Shortcut
+    {
+        private readonly Keys[] keys;
+
+        internal Shortcut(params Keys[] keys)
+        {
+            this.keys = keys.Select(Normalize).Where(k => (int)k > 0 && (int)k < 256).Distinct()
+                .OrderBy(k => k == Keys.ControlKey ? 0 : k == Keys.Menu ? 1 : k == Keys.ShiftKey ? 2 : k == Keys.LWin ? 3 : 4)
+                .ThenBy(k => (int)k).ToArray();
+        }
+
+        internal int Count { get { return keys.Length; } }
+        internal string Code { get { return string.Join("+", keys.Select(key => ((int)key).ToString(CultureInfo.InvariantCulture))); } }
+
+        internal static Keys Normalize(Keys key)
+        {
+            switch (key) {
+                case Keys.LControlKey:
+                case Keys.RControlKey:
+                case Keys.Control: return Keys.ControlKey;
+                case Keys.LShiftKey:
+                case Keys.RShiftKey:
+                case Keys.Shift: return Keys.ShiftKey;
+                case Keys.LMenu:
+                case Keys.RMenu:
+                case Keys.Menu:
+                case Keys.Alt: return Keys.Menu;
+                case Keys.RWin: return Keys.LWin;
+                default: return key;
+            }
+        }
+
+        internal static Shortcut Parse(string text)
+        {
+            if (text.Length == 0) return new Shortcut();
+            var parsed = new List<Keys>();
+            foreach (string part in text.Split('+')) {
+                int key;
+                if (!Int32.TryParse(part, out key) || key < 1 || key > 255) return null;
+                parsed.Add((Keys)key);
+            }
+            return new Shortcut(parsed.ToArray());
+        }
+
+        private static string KeyName(Keys key)
+        {
+            switch (key) {
+                case Keys.ControlKey: return "Ctrl";
+                case Keys.ShiftKey: return "Shift";
+                case Keys.Menu: return "Alt";
+                case Keys.LWin: return "Win";
+                case Keys.Escape: return "Esc";
+                case Keys.Return: return "Enter";
+                case Keys.Space: return "空格";
+                case Keys.Left: return "←";
+                case Keys.Right: return "→";
+            }
+            return key >= Keys.D0 && key <= Keys.D9 ? (key - Keys.D0).ToString() : key.ToString();
+        }
+
+        public override string ToString()
+        {
+            return Count == 0 ? "未设置" : string.Join(" + ", keys.Select(KeyName));
+        }
+    }
+
+    internal sealed class ShortcutMap
+    {
+        internal sealed class Entry
+        {
+            internal readonly Command Action;
+            internal readonly string Label;
+            internal readonly string Group;
+            internal readonly Shortcut Default;
+
+            internal Entry(Command action, string label, string group, params Keys[] keys)
+            {
+                Action = action; Label = label; Group = group; Default = new Shortcut(keys);
+            }
+        }
+
+        internal static readonly Entry[] Entries = {
+            new Entry(Command.Capture, "开始截图", "桌面", Keys.F1),
+            new Entry(Command.CloseSelectedPins, "关闭选中贴图", "桌面", Keys.Escape),
+            new Entry(Command.CloseAllPins, "关闭全部贴图", "桌面", Keys.ControlKey, Keys.Escape),
+            new Entry(Command.SaveCapture, "保存截图", "截图编辑", Keys.Enter),
+            new Entry(Command.CopyCapture, "复制截图", "截图编辑", Keys.ControlKey, Keys.C),
+            new Entry(Command.PinCapture, "创建贴图", "截图编辑", Keys.P),
+            new Entry(Command.ToggleBrush, "切换画笔", "截图编辑", Keys.B),
+            new Entry(Command.UndoInk, "撤销一笔", "截图编辑", Keys.ControlKey, Keys.Z),
+            new Entry(Command.CancelCapture, "取消截图", "截图编辑", Keys.Escape),
+            new Entry(Command.PreviousImage, "上一张", "大图查看", Keys.Left),
+            new Entry(Command.NextImage, "下一张", "大图查看", Keys.Right),
+            new Entry(Command.CloseViewer, "关闭大图查看", "大图查看", Keys.Escape),
+            new Entry(Command.SelectHistory, "全选历史", "截图历史", Keys.ControlKey, Keys.A),
+            new Entry(Command.ClearHistorySelection, "清除历史选择", "截图历史", Keys.Escape)
+        };
+
+        private readonly Dictionary<Command, Shortcut> bindings;
+
+        internal ShortcutMap() { bindings = Entries.ToDictionary(e => e.Action, e => e.Default); }
+        private ShortcutMap(Dictionary<Command, Shortcut> bindings) { this.bindings = bindings; }
+        internal ShortcutMap Copy() { return new ShortcutMap(new Dictionary<Command, Shortcut>(bindings)); }
+        internal Shortcut this[Command action] { get { return bindings[action]; } set { bindings[action] = value; } }
+
+        internal string FindConflict()
+        {
+            foreach (Entry item in Entries) {
+                if (this[item.Action].Count == 0) continue;
+                Entry duplicate = Entries.FirstOrDefault(other => other.Action != item.Action
+                    && (other.Group == item.Group
+                        || (item.Action == Command.Capture && other.Group == "截图历史")
+                        || (other.Action == Command.Capture && item.Group == "截图历史"))
+                    && this[other.Action].Code == this[item.Action].Code);
+                if (duplicate != null) return "「" + item.Label + "」和「" + duplicate.Label + "」使用了相同快捷键。";
+            }
+            return null;
+        }
+    }
+
+    internal sealed class ShortcutWindow : NativeWindow, IDisposable
+    {
+        private const int KeyboardLowLevel = 13;
+        private const int InvokeCommand = 0x8021;
+        internal static readonly int OpenMessage = Native.RegisterWindowMessage("FrameCut.Windows.Open");
+        private delegate IntPtr HookProc(int code, IntPtr message, IntPtr keyboard);
+        [DllImport("user32.dll", SetLastError = true, EntryPoint = "SetWindowsHookExW")]
+        private static extern IntPtr SetWindowsHookEx(int kind, HookProc callback, IntPtr module, uint thread);
+        [DllImport("user32.dll")] private static extern bool UnhookWindowsHookEx(IntPtr hook);
+        [DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr msg, IntPtr data);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string name);
+
+        private readonly HookProc callback;
+        private readonly Func<Command, bool> enabled;
+        private readonly Action<Command> execute;
+        private readonly Action open;
+        private readonly HashSet<Keys> down = new HashSet<Keys>();
+        private readonly HashSet<Keys> swallowed = new HashSet<Keys>();
+        private readonly HashSet<Keys> recordingDown = new HashSet<Keys>();
+        private readonly IntPtr hook;
+        private ShortcutMap map;
+        private Dictionary<string, Command[]> matches;
+        private Form recorder;
+        private Action<Shortcut, bool> recorded;
+        private Shortcut longest;
+        private int recordingId;
+
+        internal ShortcutWindow(ShortcutMap map, Func<Command, bool> enabled, Action<Command> execute, Action open)
+        {
+            this.enabled = enabled;
+            this.execute = execute;
+            this.open = open;
+            Apply(map);
+            CreateHandle(new CreateParams { Caption = "FrameCut commands" });
+            callback = HandleKeyboard;
+            hook = SetWindowsHookEx(KeyboardLowLevel, callback, GetModuleHandle(null), 0);
+        }
+
+        internal bool Registered { get { return hook != IntPtr.Zero; } }
+        internal ShortcutMap Bindings { get { return map; } }
+
+        internal void Apply(ShortcutMap map)
+        {
+            this.map = map.Copy();
+            matches = ShortcutMap.Entries.Where(e => map[e.Action].Count > 0)
+                .GroupBy(e => map[e.Action].Code)
+                .ToDictionary(g => g.Key, g => g.OrderBy(e => e.Group == "桌面" ? 1 : 0)
+                    .Select(e => e.Action).ToArray(), StringComparer.Ordinal);
+        }
+
+        internal void Record(Form owner, Action<Shortcut, bool> update)
+        {
+            StopRecording();
+            recorder = owner;
+            recorded = update;
+        }
+
+        internal void StopRecording()
+        {
+            recordingId++;
+            recorder = null;
+            recorded = null;
+            longest = null;
+            recordingDown.Clear();
+        }
+
+        private IntPtr HandleKeyboard(int code, IntPtr msg, IntPtr data)
+        {
+            if (code >= 0) {
+                int message = msg.ToInt32();
+                bool keyDown = message == 0x0100 || message == 0x0104;
+                if (keyDown || message == 0x0101 || message == 0x0105) {
+                    Keys key = (Keys)Marshal.ReadInt32(data);
+                    if (ProcessKey(key, keyDown)) return new IntPtr(1);
+                }
+            }
+            return CallNextHookEx(hook, code, msg, data);
+        }
+
+        private bool ProcessKey(Keys key, bool keyDown)
+        {
+            bool fresh = keyDown ? down.Add(key) : down.Remove(key);
+            if (Native.IsForeground(recorder)) {
+                if (keyDown) {
+                    if (recordingDown.Add(key)) {
+                        var current = new Shortcut(recordingDown.ToArray());
+                        if (longest == null || current.Count >= longest.Count) longest = current;
+                        PublishRecording(current, false);
+                    }
+                    swallowed.Add(key);
+                } else if (recordingDown.Remove(key) && recordingDown.Count == 0 && longest != null) {
+                    PublishRecording(longest, true);
+                    longest = null;
+                }
+            } else if (keyDown && fresh) {
+                Command[] commands;
+                if (matches.TryGetValue(new Shortcut(down.ToArray()).Code, out commands)) {
+                    foreach (Command command in commands) {
+                        if (!enabled(command)) continue;
+                        // The hook returns immediately. Window actions run on the regular UI queue.
+                        if (Native.PostMessage(Handle, InvokeCommand, new IntPtr((int)command), IntPtr.Zero)) swallowed.Add(key);
+                        break;
+                    }
+                }
+            }
+            return keyDown ? swallowed.Contains(key) : swallowed.Remove(key);
+        }
+
+        private void PublishRecording(Shortcut value, bool complete)
+        {
+            int id = recordingId;
+            Form window = recorder;
+            window.BeginInvoke((MethodInvoker)delegate {
+                if (id == recordingId && recorded != null) recorded(value, complete);
+            });
+        }
+
+        protected override void WndProc(ref Message message)
+        {
+            if (message.Msg == InvokeCommand) {
+                Command command = (Command)message.WParam.ToInt32();
+                if (enabled(command)) execute(command);
+            } else if (message.Msg == OpenMessage) {
+                open();
+            }
+            base.WndProc(ref message);
+        }
+
+        public void Dispose()
+        {
+            StopRecording();
+            if (hook != IntPtr.Zero) UnhookWindowsHookEx(hook);
+            DestroyHandle();
+        }
+    }
+}
