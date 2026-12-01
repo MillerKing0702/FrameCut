@@ -63,13 +63,7 @@ namespace FrameCutDesktop
             string value=entry.Value;
             if(entry.Kind==FavoriteKind.Text) {
                 result.Add(new OpenTarget(Words.Pick("复制文本","Copy text"),()=>Clipboard.SetText(value)));
-                result.Add(new OpenTarget(Words.Pick("查看全文","View text"),delegate {
-                    using(var view=new Form {Text=Words.Pick("收藏文本","Saved text"),Size=new System.Drawing.Size(520,380),
-                        StartPosition=FormStartPosition.CenterParent}) {
-                        view.Controls.Add(new TextBox {Multiline=true,ReadOnly=true,Text=value,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical});
-                        view.ShowDialog(owner);
-                    }
-                }));
+                result.Add(new OpenTarget(Words.Pick("查看全文","View text"),()=>FullText.Expand(owner,value)));
                 return result;
             }
             if(entry.Kind==FavoriteKind.Folder) {

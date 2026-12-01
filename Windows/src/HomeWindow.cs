@@ -6,7 +6,7 @@ using System.Windows.Forms;
 
 namespace FrameCutDesktop
 {
-    internal sealed class HomeWindow : Form
+    internal sealed class HomeWindow : GlassForm
     {
         private readonly ShotStorage storage;
         private readonly HistoryGallery gallery;
@@ -21,8 +21,9 @@ namespace FrameCutDesktop
         private readonly Label help;
         private HistoryViewer viewer;
         private bool sharing;
-        private readonly FlowLayoutPanel favoritesBar;
-        private readonly Action<int> selectFavorite;
+        private readonly GlassSwitch pages;
+        private readonly Panel historyPage;
+        private readonly LibraryFavorites favoritePage;
         private readonly Action<SavedShot> pinHistory;
         private readonly Action favoritesChanged;
         internal bool AllowClose { private get; set; }
@@ -30,133 +31,80 @@ namespace FrameCutDesktop
         internal HomeWindow(ShotStorage storage, Icon appIcon, Action capture, Action settings, Action openFavorites, Action<int> selectFavorite, Action<SavedShot> pinHistory, Action favoritesChanged)
         {
             this.storage = storage;
-            this.selectFavorite=selectFavorite;
             this.pinHistory=pinHistory; this.favoritesChanged=favoritesChanged;
             Icon = appIcon;
             Text = Words.Pick("一帧截图", "FrameCut");
             AutoScaleDimensions = new SizeF(96, 96);
             AutoScaleMode = AutoScaleMode.Dpi;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(872, 650);
-            MinimumSize = new Size(600, 480);
-            Font = Theme.Font(10f);
-            BackColor = Theme.Paper;
-            DoubleBuffered = true;
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5,
-                Padding = new Padding(16, 10, 16, 10), BackColor = Theme.Paper };
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            ClientSize = new Size(880,640);
+            MinimumSize = new Size(600,420);
+            Font = Theme.Font(10);DoubleBuffered=true;BackColor=Glass.Canvas;
+            var layout = new TableLayoutPanel {Dock=DockStyle.Fill, ColumnCount=1, RowCount=3,
+                BackColor=Color.Transparent,Padding=new Padding(20,9,20,16)};
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+            var header=new TableLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,ColumnCount=3,BackColor=Color.Transparent,
+                Padding=new Padding(0,6,0,11)};
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));header.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            header.Controls.Add(new GlassMark{Anchor=AnchorStyles.Left,Margin=new Padding(2,2,11,2)},0,0);
+            var brand=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoSize=true,BackColor=Color.Transparent};
+            brand.Controls.Add(Glass.Label(Words.Pick("一帧截图","FrameCut"),16,true));
+            shortcut=Glass.Label("",9);brand.Controls.Add(shortcut);header.Controls.Add(brand,1,0);
+            var commands=new FlowLayoutPanel{AutoSize=true,Anchor=AnchorStyles.Right,WrapContents=false,BackColor=Color.Transparent};
+            commands.Controls.Add(Glass.Button(Words.Pick("截图","Capture"),capture,true));
+            commands.Controls.Add(Glass.Button(Words.Pick("中转站","Shelf"),openFavorites));
+            commands.Controls.Add(Glass.Button(Words.Pick("设置","Settings"),settings));
+            header.Controls.Add(commands,2,0);layout.Controls.Add(header,0,0);
+            var nav=new TableLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,ColumnCount=3,BackColor=Color.Transparent,
+                Padding=new Padding(0,2,0,8)};
+            nav.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));nav.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            nav.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            pages=new GlassSwitch(Words.Pick("历史记录","History"),Words.Pick("收藏夹","Favorites"));
+            nav.Controls.Add(pages,0,0);
+            count=Glass.Label("",9);count.Anchor=AnchorStyles.Right;count.Margin=new Padding(0,0,12,0);nav.Controls.Add(count,1,0);
+            selectButton=Glass.Button(Words.Pick("多选","Select"),()=>gallery.SelectMode(!gallery.IsSelecting));
+            nav.Controls.Add(selectButton,2,0);layout.Controls.Add(nav,0,1);
 
-            var header = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Theme.Green,
-                AutoSize = true, Padding = new Padding(14, 8, 14, 8), RowCount = 1, ColumnCount = 3 };
-            header.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            var mark = new PictureBox { Image = appIcon.ToBitmap(), SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(48, 48),
-                Margin = new Padding(0, 0, 12, 0), Anchor = AnchorStyles.Left };
-            header.Controls.Add(mark, 0, 0);
-            var headingStack = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false,
-                FlowDirection = FlowDirection.TopDown, Margin = Padding.Empty };
-            var heading = new Label { Text = Words.Pick("一帧截图", "FrameCut"), Font = Theme.Font(17, FontStyle.Bold), ForeColor = Color.White,
-                AutoSize = true, Margin = new Padding(0, 0, 0, 2) };
-            headingStack.Controls.Add(heading);
-            shortcut = new Label { ForeColor = Theme.Mint, AutoSize = true, Margin = Padding.Empty };
-            headingStack.Controls.Add(shortcut);
-            header.Controls.Add(headingStack, 1, 0);
-            var headerButtons = new FlowLayoutPanel { AutoSize = true, Anchor = AnchorStyles.Right,
-                FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
-            headerButtons.Controls.Add(Theme.Button(Words.Pick("设置", "Settings"), settings));
-            headerButtons.Controls.Add(Theme.Button(Words.Pick("中转站","Shelf"),openFavorites));
-            var screenshot = Theme.Button(Words.Pick("截图", "Capture"), capture);
-            screenshot.BackColor = Theme.Mint;
-            headerButtons.Controls.Add(screenshot);
-            header.Controls.Add(headerButtons, 2, 0);
-            layout.Controls.Add(header, 0, 0);
-
-            var listHeader = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, RowCount = 1, ColumnCount = 3,
-                Padding = new Padding(5, 3, 0, 3) };
-            listHeader.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            listHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            listHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            listHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            var listTitle = new Label { Text = Words.Pick("截图历史", "History"), Font = Theme.Font(14, FontStyle.Bold), ForeColor = Theme.Ink,
-                AutoSize = true, Anchor = AnchorStyles.Left };
-            listHeader.Controls.Add(listTitle, 0, 0);
-            count = new Label { AutoSize = true, ForeColor = Theme.Muted, Anchor = AnchorStyles.Left, Margin = new Padding(10, 0, 0, 0) };
-            listHeader.Controls.Add(count, 1, 0);
-            selectButton = Theme.Button(Words.Pick("多选", "Select"), () => gallery.SelectMode(!gallery.IsSelecting));
-            selectButton.Anchor = AnchorStyles.Right;
-            listHeader.Controls.Add(selectButton, 2, 0);
-            favoritesBar=new FlowLayoutPanel {Dock=DockStyle.Fill,AutoSize=true,WrapContents=true,BackColor=Color.White};
-            layout.Controls.Add(favoritesBar,0,1);
-            layout.Controls.Add(listHeader, 0, 2);
-
-            gallery = new HistoryGallery { Dock = DockStyle.Fill, Margin = new Padding(0), Font = Theme.Font(9f) };
-            gallery.OpenImage += ViewShot;
-            gallery.SelectionChanged += UpdateSelection;
-            layout.Controls.Add(gallery, 0, 3);
-
-            var footer = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
-                BackColor = Theme.Paper };
-            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            footer.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            footer.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            help = new Label { Dock = DockStyle.Fill, AutoSize = true, ForeColor = Theme.Muted, Padding = new Padding(12, 8, 0, 8),
-                TextAlign = ContentAlignment.MiddleLeft, Text = Words.Pick("单击查看大图 · Ctrl 加点选 · 按住鼠标可拖选", "Click to view · Ctrl-click to select · Drag to select a range") };
-            footer.Controls.Add(help, 0, 0);
-            selectionBar = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
-                Padding = new Padding(8), BackColor = Color.White };
-            selectionBar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            var card=new GlassCard{Dock=DockStyle.Fill,Margin=Padding.Empty,Padding=new Padding(10)};
+            historyPage=new Panel{Dock=DockStyle.Fill,BackColor=Color.FromArgb(250,251,254)};
+            gallery=new HistoryGallery{Dock=DockStyle.Fill,Margin=Padding.Empty,Font=Theme.Font(9f)};
+            gallery.OpenImage+=ViewShot;gallery.SelectionChanged+=UpdateSelection;gallery.DeleteRequested+=DeleteShots;
+            help=Glass.Label(Words.Pick("单击预览    ·    Ctrl 加选    ·    拖动连选","Click to preview   ·   Ctrl-click to select   ·   Drag for a range"),9);
+            help.Dock=DockStyle.Bottom;help.Padding=new Padding(8,6,4,2);help.Height=32;
+            selectionBar=new TableLayoutPanel{Dock=DockStyle.Bottom,AutoSize=true,ColumnCount=3,Visible=false,BackColor=Color.White};
+            selectionBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));selectionBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
             selectionBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            selectionBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            selectionBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            deleteButton = Theme.Button(Words.Pick("删除", "Delete"), DeleteSelection);
-            deleteButton.ForeColor = Color.FromArgb(160, 40, 52);
-            deleteButton.Anchor = AnchorStyles.Left;
-            deleteButton.Margin = new Padding(0);
-            selectionBar.Controls.Add(deleteButton, 0, 0);
-            selected = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Theme.Ink };
-            selectionBar.Controls.Add(selected, 1, 0);
-            shareButton = Theme.Button(Words.Pick("分享", "Share"), ShareSelection, true);
-            shareButton.Anchor = AnchorStyles.Right;
-            shareButton.Margin = new Padding(0);
-            var outputs=new FlowLayoutPanel {AutoSize=true,WrapContents=false};
-            outputs.Controls.Add(Theme.Button(Words.Pick("收藏","Favorite"),()=>FavoriteSelection()));
-            outputs.Controls.Add(shareButton);
-            selectionBar.Controls.Add(outputs, 2, 0);
-            footer.Controls.Add(selectionBar, 0, 1);
-            layout.Controls.Add(footer, 0, 4);
-            Controls.Add(layout);
+            deleteButton=Glass.Button(Words.Pick("删除","Delete"),DeleteSelection);selectionBar.Controls.Add(deleteButton,0,0);
+            selected=Glass.Label("",10);selected.Anchor=AnchorStyles.Left;selectionBar.Controls.Add(selected,1,0);
+            var outputs=new FlowLayoutPanel{AutoSize=true,WrapContents=false};
+            outputs.Controls.Add(Glass.Button(Words.Pick("收藏","Favorite"),()=>FavoriteSelection()));
+            shareButton=Glass.Button(Words.Pick("分享","Share"),ShareSelection,true);outputs.Controls.Add(shareButton);
+            selectionBar.Controls.Add(outputs,2,0);
+            historyPage.Controls.Add(gallery);historyPage.Controls.Add(help);historyPage.Controls.Add(selectionBar);
+            favoritePage=new LibraryFavorites(storage,selectFavorite,delegate{UpdateCount();favoritesChanged();}){Dock=DockStyle.Fill,Visible=false};
+            card.Controls.Add(historyPage);card.Controls.Add(favoritePage);
+            layout.Controls.Add(card,0,2);Controls.Add(layout);
+            pages.Changed+=delegate(int page){
+                bool history=page==0;
+                if(!history)favoritePage.Reload();
+                historyPage.Visible=history;favoritePage.Visible=!history;selectButton.Visible=history;
+                if(history)historyPage.BringToFront();else favoritePage.BringToFront();
+                UpdateCount();
+            };
             Reload();
         }
 
-        private void RefreshFavoriteBar(){
-            if(favoritesBar==null)return;
-            favoritesBar.SuspendLayout();
-            try{
-                while(favoritesBar.Controls.Count>0)favoritesBar.Controls[0].Dispose();
-                var label=new Label{AutoSize=true,Padding=new Padding(6,9,3,4),ForeColor=Theme.Green,Text=Words.Pick("收藏夹","Favorites")};
-                favoritesBar.Controls.Add(label);
-                var recent=storage.Favorites.List().Take(3).ToArray();
-                if(recent.Length==0)favoritesBar.Controls.Add(new Label{AutoSize=true,Padding=new Padding(3,9,3,4),
-                    ForeColor=Theme.Muted,Text=Words.Pick("从截图历史收藏，或拖入中转站","Favorite a screenshot or drop items into the shelf")});
-                foreach(var item in recent){
-                    var favorite=item;string title=favorite.Name;
-                    var button=Theme.Button(title.Length>18?title.Substring(0,17)+"…":title,()=>selectFavorite(favorite.SelectionKey));
-                    button.AccessibleDescription=favorite.Kind==FavoriteKind.Text?favorite.Name:favorite.Value;favoritesBar.Controls.Add(button);
-                }
-            }finally{favoritesBar.ResumeLayout();}
+        private void UpdateCount(){
+            count.Text=pages.Index==0?gallery.Shots.Length+" / "+storage.Limit:
+                favoritePage.Total+Words.Pick(" 项收藏"," favorites");
         }
-        internal void Reload()
-        {
-            RefreshFavoriteBar();
+        internal void Reload(){
             gallery.Replace(storage.List());
-            count.Text = gallery.Shots.Length + " / " + storage.Limit;
+            if(pages.Index==1)favoritePage.Reload();
+            UpdateCount();
         }
 
         internal void UpdateShortcut(bool registered)
@@ -195,19 +143,21 @@ namespace FrameCutDesktop
 
         internal bool FavoriteSelection(){
             if(viewer!=null){viewer.FavoriteCurrent();return true;}
-            if(!Native.IsForeground(this)||!gallery.IsSelecting)return false;
+            if(!Native.IsForeground(this))return false;
+            if(pages.Index==1){favoritePage.AddAction();return true;}
+            if(!gallery.IsSelecting)return false;
             var shots=gallery.SelectedShots();if(shots.Length==0)return false;
             FavoriteShots(shots);return true;
         }
         private void FavoriteShots(SavedShot[] shots){
             try{storage.Favorites.Change(shots.Select(x=>new Favorite(FavoriteKind.File,x.Path)),true);
-                RefreshFavoriteBar();favoritesChanged();selected.Text=Words.Pick("已收藏 ","Saved to favorites: ")+shots.Length;}
+                if(pages.Index==1)favoritePage.Reload();favoritesChanged();selected.Text=Words.Pick("已收藏 ","Saved to favorites: ")+shots.Length;}
             catch(Exception e){MessageBox.Show(this,e.Message,"FrameCut");}
         }
 
-        private void DeleteSelection()
+        private void DeleteSelection(){DeleteShots(gallery.SelectedShots());}
+        private void DeleteShots(SavedShot[] images)
         {
-            SavedShot[] images = gallery.SelectedShots();
             if (images.Length == 0) return;
             if (MessageBox.Show(this, string.Format(Words.Pick("删除选中的 {0} 张历史截图？", "Delete {0} selected screenshots from history?"), images.Length), "一帧截图",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
@@ -246,7 +196,7 @@ namespace FrameCutDesktop
         internal bool CanRun(Command action)
         {
             if (viewer != null) return Native.IsForeground(viewer) && viewer.CanRun(action);
-            return Native.IsForeground(this) && ((action == Command.SelectHistory && gallery.Shots.Length > 0)
+            return pages.Index==0 && Native.IsForeground(this) && ((action == Command.SelectHistory && gallery.Shots.Length > 0)
                 || (action == Command.ClearHistorySelection && gallery.IsSelecting));
         }
 
@@ -260,14 +210,7 @@ namespace FrameCutDesktop
         protected override void OnActivated(EventArgs e)
         {
             base.OnActivated(e);
-            RefreshFavoriteBar();
-            Native.MakeOpaque(Handle);
-            Invalidate(true);
-        }
-
-        protected override void OnPaintBackground(PaintEventArgs e)
-        {
-            e.Graphics.Clear(Theme.Paper);
+            if(pages!=null && pages.Index==1){favoritePage.Reload();UpdateCount();}
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)

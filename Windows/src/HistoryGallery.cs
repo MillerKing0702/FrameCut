@@ -23,12 +23,14 @@ namespace FrameCutDesktop
         private Point pointer;
         private bool dragging;
         private HashSet<int> dragBase;
-        private const int LeftMargin = 12;
-        private const int CardWidth = 174;
-        private const int RowHeight = 149;
+        private int LeftMargin {get{return Glass.Px(this,7);}}
+        private int CardWidth {get{return Math.Max(1,(ClientSize.Width-2*LeftMargin)/Math.Max(1,columns));}}
+        private int RowHeight {get{return Glass.Px(this,152);}}
 
         internal bool IsSelecting { get; private set; }
         internal event Action<int> OpenImage;
+        internal event Action<SavedShot[]> DeleteRequested;
+        private int contextIndex=-1;
         internal event Action SelectionChanged;
 
         internal HistoryGallery()
@@ -36,10 +38,18 @@ namespace FrameCutDesktop
             AutoScroll = true;
             DoubleBuffered = true;
             ResizeRedraw = true;
-            BackColor = Theme.Paper;
+            BackColor = Color.FromArgb(250,251,254);
             TabStop = true;
             AccessibleName = Words.Pick("截图历史", "History");
             edgeScroll = new System.Windows.Forms.Timer { Interval = 20 };
+            var menu=new ContextMenuStrip();
+            menu.Items.Add(Words.Pick("查看截图","Open screenshot"),null,delegate{if(contextIndex>=0 && OpenImage!=null)OpenImage(contextIndex);});
+            menu.Items.Add(Words.Pick("删除历史截图…","Delete from history…"),null,delegate{
+                if(contextIndex>=0 && contextIndex<shots.Length && DeleteRequested!=null)
+                    DeleteRequested(selected.Contains(contextIndex)?SelectedShots():new[]{shots[contextIndex]});
+            });
+            menu.Opening+=delegate(object sender,System.ComponentModel.CancelEventArgs e){e.Cancel=contextIndex<0||contextIndex>=shots.Length;};
+            ContextMenuStrip=menu;Disposed+=delegate{menu.Dispose();};
             edgeScroll.Tick += delegate { ScrollDuringDrag(); };
         }
 
@@ -89,7 +99,7 @@ namespace FrameCutDesktop
 
         private void UpdateScrollExtent()
         {
-            columns = Math.Max(1, (ClientSize.Width - LeftMargin * 2) / CardWidth);
+            columns = Math.Max(1, (ClientSize.Width - LeftMargin * 2) / Math.Max(1,Glass.Px(this,177)));
             AutoScrollMinSize = new Size(0, shots.Length == 0 ? 0 :
                 12 + ((shots.Length + columns - 1) / columns) * RowHeight);
         }
@@ -97,7 +107,7 @@ namespace FrameCutDesktop
         private Rectangle Card(int index)
         {
             return new Rectangle(LeftMargin + (index % columns) * CardWidth, 10 + (index / columns) * RowHeight
-                + AutoScrollPosition.Y, CardWidth - 12, RowHeight - 12);
+                + AutoScrollPosition.Y, Math.Max(1,CardWidth - Glass.Px(this,9)), RowHeight - Glass.Px(this,10));
         }
 
         private int ItemAt(Point p, bool nearest)
@@ -116,7 +126,8 @@ namespace FrameCutDesktop
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            e.Graphics.Clear(Theme.Paper);
+            e.Graphics.Clear(BackColor);
+            e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             base.OnPaint(e);
             if (shots.Length == 0) {
                 TextRenderer.DrawText(e.Graphics, Words.Pick("还没有截图\r\n按截图快捷键框选一张", "No screenshots yet\r\nPress the capture shortcut to take one"), Font, ClientRectangle, Theme.Muted,
@@ -127,24 +138,27 @@ namespace FrameCutDesktop
             int last = Math.Min(shots.Length, first + (ClientSize.Height / RowHeight + 2) * columns);
             for (int index = first; index < last; index++) {
                 Rectangle tile = Card(index);
-                var imageArea = new Rectangle(tile.X + 2, tile.Y + 2, tile.Width - 4, tile.Height - 32);
-                bool picked = selected.Contains(index);
-                using (var brush = new SolidBrush(picked ? Color.FromArgb(226, 246, 230) : Color.White))
-                    e.Graphics.FillRectangle(brush, tile);
-                using (var pen = new Pen(picked ? Theme.Green : Theme.Stroke, picked ? 2f : 1f))
-                    e.Graphics.DrawRectangle(pen, tile.X, tile.Y, tile.Width - 1, tile.Height - 1);
-                e.Graphics.FillRectangle(Brushes.Gainsboro, imageArea);
-                Bitmap thumbnail;
-                string path = shots[index].Path;
-                if (thumbnails.TryGetValue(path, out thumbnail)) {
-                    if (thumbnail != null) e.Graphics.DrawImage(thumbnail, Theme.Fit(thumbnail.Size, imageArea));
-                } else QueueThumbnail(path, imageArea.Size);
-                Rectangle timeArea = new Rectangle(tile.X + 7, imageArea.Bottom, tile.Width - 14, tile.Height - imageArea.Height - 2);
-                TextRenderer.DrawText(e.Graphics, shots[index].Created.ToString("MM-dd HH:mm"), Font, timeArea,
-                    Theme.Ink, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                int pad=Glass.Px(this,5),footer=Glass.Px(this,28);
+                var imageArea=new Rectangle(tile.Left+pad,tile.Top+pad,Math.Max(1,tile.Width-2*pad),Math.Max(1,tile.Height-footer-pad));
+                bool picked=selected.Contains(index);
+                Glass.Surface(e.Graphics,tile,Glass.Px(this,11),picked?Color.FromArgb(231,237,255):Color.White,
+                    picked?Color.FromArgb(222,233,255):Color.FromArgb(245,248,253),picked?Glass.Accent:Color.FromArgb(219,227,238));
+                using(var cut=Glass.Shape(imageArea,Glass.Px(this,8))){
+                    var state=e.Graphics.Save();
+                    e.Graphics.SetClip(cut,System.Drawing.Drawing2D.CombineMode.Intersect);
+                    using(var fill=new SolidBrush(Color.FromArgb(229,234,242)))e.Graphics.FillRectangle(fill,imageArea);
+                    Bitmap thumbnail;string path=shots[index].Path;
+                    if(thumbnails.TryGetValue(path,out thumbnail)){
+                        if(thumbnail!=null)e.Graphics.DrawImage(thumbnail,Theme.Fit(thumbnail.Size,imageArea));
+                    }else QueueThumbnail(path,imageArea.Size);
+                    e.Graphics.Restore(state);
+                }
+                var timeArea=new Rectangle(tile.X+pad*2,imageArea.Bottom,tile.Width-pad*4,footer);
+                TextRenderer.DrawText(e.Graphics,shots[index].Created.ToString("MM-dd   HH:mm"),Font,timeArea,Glass.Ink,
+                    TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
                 if (picked) {
                     var check = new Rectangle(tile.Right - 25, tile.Top + 7, 18, 18);
-                    using (var green = new SolidBrush(Theme.Green)) e.Graphics.FillEllipse(green, check);
+                    using (var green = new SolidBrush(Glass.Accent)) e.Graphics.FillEllipse(green, check);
                     using (var white = new Pen(Color.White, 1.8f)) e.Graphics.DrawLines(white,
                         new[] { new Point(check.X + 4,check.Y + 9), new Point(check.X + 8,check.Y + 13), new Point(check.X + 14,check.Y + 5) });
                 }
@@ -185,11 +199,8 @@ namespace FrameCutDesktop
             base.OnMouseDown(e);
             Focus();
             int index = ItemAt(e.Location, false);
+            if(e.Button==MouseButtons.Right){contextIndex=index;return;}
             if (index == -1) return;
-            if (e.Button == MouseButtons.Right) {
-                Toggle(index);
-                return;
-            }
             if (e.Button != MouseButtons.Left) return;
             down = e.Location;
             dragOrigin = index;

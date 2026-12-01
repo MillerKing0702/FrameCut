@@ -85,18 +85,19 @@ namespace FrameCutDesktop
             using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("FrameCut.ico"))
             using (var loaded = new Icon(resource)) appIcon = (Icon)loaded.Clone();
 
-            home = new HomeWindow(storage, appIcon, CaptureNow, ShowSettings, ()=>Shelf(ShelfCommand.Favorites,true), key=>Shelf(ShelfCommand.SelectFavorite,true,key), PinFromHistory, RefreshShelf);
+            home = new HomeWindow(storage, appIcon, CaptureNow, ShowSettings, ()=>Shelf(ShelfCommand.Reveal,true), key=>Shelf(ShelfCommand.SelectFavorite,true,key), PinFromHistory, RefreshShelf);
             hotkey = new ShortcutWindow(storage.Shortcuts, CanRun, Run, ShowHistory);
             hotkey.HistoryPin += PinRequested;
             trayMenu = new ContextMenuStrip();
             captureItem = trayMenu.Items.Add("", null, delegate { CaptureNow(); }) as ToolStripMenuItem;
             trayMenu.Items.Add(Words.Pick("截图历史", "History"), null, delegate { ShowHistory(); });
-            trayMenu.Items.Add(Words.Pick("收藏夹 / 中转站","Favorites / shelf"),null,delegate{Shelf(ShelfCommand.Favorites,true);});
+            trayMenu.Items.Add(Words.Pick("收藏夹 / 中转站","Favorites / shelf"),null,delegate{Shelf(ShelfCommand.Reveal,true);});
             trayMenu.Items.Add(Words.Pick("原区域再截一次","Recapture last area"),null,delegate{RepeatCapture();});
             trayMenu.Items.Add(Words.Pick("剪贴板图片贴屏","Pin clipboard image"),null,delegate{ClipboardPin();});
             trayMenu.Items.Add(Words.Pick("隐藏 / 恢复全部贴图","Hide / restore all pins"),null,delegate{TogglePins();});
             trayMenu.Items.Add(Words.Pick("恢复贴图鼠标交互","Restore pin interaction"),null,delegate{foreach(var pin in pins)pin.SetPassThrough(false);});
             trayMenu.Items.Add(new ToolStripSeparator());
+            trayMenu.Items.Add(Words.Pick("找回侧边按钮","Locate edge handle"),null,delegate{LocateBubble();});
             closeSelectedItem = trayMenu.Items.Add(Words.Pick("取消选中贴图", "Close selected pins"), null, delegate { CloseSelectedPins(); }) as ToolStripMenuItem;
             closeAllItem = trayMenu.Items.Add(Words.Pick("一键取消全部贴图", "Close all pins"), null, delegate { CloseAllPins(); }) as ToolStripMenuItem;
             trayMenu.Items.Add(new ToolStripSeparator());
@@ -212,11 +213,12 @@ namespace FrameCutDesktop
                 var overlay = new CaptureOverlay(frame, screen, storage);
                 frame = null;
                 editor = overlay;
-                overlay.FormClosed += delegate { CompleteCapture(overlay.Result); };
+                overlay.FormClosed += delegate { try { CompleteCapture(overlay.Result); } finally { Shelf(ShelfCommand.Restore); } };
                 overlay.Show();
             } catch (Exception error) {
                 if (frame != null) frame.Dispose();
                 if (editor != null) { editor.Dispose(); editor = null; }
+                Shelf(ShelfCommand.Restore);
                 RestorePins();
                 if (reopen) ShowHistory();
                 Inform(Words.Pick("截图失败", "Capture failed"), error.Message, ToolTipIcon.Warning);
@@ -289,7 +291,16 @@ namespace FrameCutDesktop
 
         private void Shelf(ShelfCommand cmd,bool launch=false,int arg=0)
         {
+            if(editor!=null && (cmd==ShelfCommand.Reveal || cmd==ShelfCommand.Favorites || cmd==ShelfCommand.Locate ||
+                cmd==ShelfCommand.SelectFavorite || cmd==ShelfCommand.Collect))return;
             try{shelf.Send(cmd,launch,arg);}catch(Exception e){Inform(Words.Pick("中转站","Shelf"),e.Message,ToolTipIcon.Warning);}
+        }
+        private void LocateBubble(){
+            try{
+                if(!storage.ShowBubble)storage.SaveSettings(storage.Shortcuts,storage.Limit,storage.Pictures,storage.Language,
+                    storage.DetectWindows,storage.SmoothCircles,storage.Palette,bubble:true);
+                Shelf(ShelfCommand.Locate,true);
+            }catch(Exception e){Inform("FrameCut",e.Message,ToolTipIcon.Warning);}
         }
         private void RefreshShelf(){Shelf(ShelfCommand.Sync);}
         private void TogglePins(){
@@ -324,7 +335,7 @@ namespace FrameCutDesktop
                 shelf.Send(ShelfCommand.HideForCapture);Native.DwmFlush();
                 CompleteCapture(new CaptureResult(Native.GrabScreen(lastBounds),lastAction,lastBounds));
             }catch(Exception e){RestorePins();Inform("FrameCut",e.Message,ToolTipIcon.Warning);}
-            finally{if(reopen)ShowHistory();}
+            finally{Shelf(ShelfCommand.Restore);if(reopen)ShowHistory();}
         }
         private void PinCentered(Bitmap image){
             var area=Screen.FromPoint(Cursor.Position).WorkingArea;
@@ -370,7 +381,7 @@ namespace FrameCutDesktop
 
         private void RestorePins()
         {
-            foreach (PinnedShot pin in pins.ToArray()) if (!pin.IsDisposed) pin.Show();
+            if(!pinsHidden)foreach (PinnedShot pin in pins.ToArray()) if (!pin.IsDisposed) pin.Show();
         }
 
         private void CloseSelectedPins()

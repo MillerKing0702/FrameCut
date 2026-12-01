@@ -329,6 +329,7 @@ class InteractionTest {
     [STAThread] public static int Main(string[] args){
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
         try {
+            LibraryTest.Run();
             ShelfTest.Run();
             Palette();
             Recognition();

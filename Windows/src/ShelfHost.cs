@@ -14,7 +14,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace FrameCutDesktop
 {
-    internal enum ShelfCommand { Sync=1, Favorites, Collect, HideForCapture, Restore, Quit, SelectFavorite }
+    internal enum ShelfCommand { Sync=1, Favorites, Collect, HideForCapture, Restore, Quit, SelectFavorite, Reveal, Locate }
     internal sealed class ShelfClient : IDisposable
     {
         internal static readonly int Message=Native.RegisterWindowMessage("FrameCut.Shelf.Command");
@@ -24,6 +24,7 @@ namespace FrameCutDesktop
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
         [DllImport("user32.dll",SetLastError=true)] private static extern IntPtr SendMessageTimeout(IntPtr hwnd,int msg,IntPtr wp,
             IntPtr lp,uint flags,uint timeout,out IntPtr result);
+        [DllImport("user32.dll")]private static extern bool AllowSetForegroundWindow(uint pid);
         private readonly int parent=Process.GetCurrentProcess().Id;
         private int child;
         private readonly Queue<KeyValuePair<ShelfCommand,int>> pending=new Queue<KeyValuePair<ShelfCommand,int>>();
@@ -44,8 +45,17 @@ namespace FrameCutDesktop
         private void Deliver(ShelfCommand cmd,int arg)
         {
             IntPtr h=Handle,result;
-            if(h!=IntPtr.Zero && (SendMessageTimeout(h,Message,(IntPtr)(int)cmd,(IntPtr)arg,2,1000,out result)==IntPtr.Zero || result==IntPtr.Zero)
-                && cmd==ShelfCommand.HideForCapture) throw new IOException(Words.Pick("中转站未响应，请重试截图。","Shelf is busy; try capture again."));
+            if(h==IntPtr.Zero)return;
+            bool explicitOpen=cmd==ShelfCommand.Reveal||cmd==ShelfCommand.Favorites||cmd==ShelfCommand.SelectFavorite||
+                cmd==ShelfCommand.Collect||cmd==ShelfCommand.Locate;
+            if(explicitOpen){
+                AllowSetForegroundWindow((uint)child);
+                if(!Native.PostMessage(h,Message,(IntPtr)(int)cmd,(IntPtr)arg) && Failed!=null)Failed();
+                return;
+            }
+            if((SendMessageTimeout(h,Message,(IntPtr)(int)cmd,(IntPtr)arg,2,1200,out result)==IntPtr.Zero || result==IntPtr.Zero)
+                && cmd==ShelfCommand.HideForCapture)
+                throw new IOException(Words.Pick("中转站未响应，请重试截图。","Shelf is busy; try capture again."));
         }
         internal event Action Failed;
         internal void Send(ShelfCommand cmd,bool launch=false,int arg=0)
@@ -126,18 +136,25 @@ namespace FrameCutDesktop
             string name=Path.GetFileNameWithoutExtension(path);int pos=name.LastIndexOf('_');Guid id;
             return pos>=0 && Guid.TryParseExact(name.Substring(pos+1),"N",out id)?id.ToByteArray():null;
         }
-        private void ShowPanel(bool favorites){
+        private void Reveal(bool favorites){
+            captured=false;resumePanel=false;
+            if(enabled){bubble.Reveal(false);bubble.Show();bubble.Arm();}
+            ShowPanel(favorites,true);
+        }
+        private void ShowPanel(bool favorites,bool recall=false){
             if(captured)return;
             if(favorites)panel.ShowFavorites();else panel.RefreshItems();
-            if(!panel.Visible){
-                Rectangle anchor=enabled?bubble.Bounds:new Rectangle(Cursor.Position,Size.Empty);
+            if(panel.WindowState==FormWindowState.Minimized)panel.WindowState=FormWindowState.Normal;
+            Rectangle current=Screen.FromPoint(Cursor.Position).WorkingArea;
+            if(!panel.Visible || recall && !current.IntersectsWith(panel.Bounds)){
+                Rectangle anchor=enabled && current.IntersectsWith(bubble.Bounds)?bubble.Bounds:new Rectangle(Cursor.Position,Size.Empty);
                 Rectangle area=Screen.FromRectangle(anchor).WorkingArea;
                 int x=anchor.Left+anchor.Width/2>area.Left+area.Width/2?anchor.Left-panel.Width-6:anchor.Right+6;
                 panel.Location=new Point(Theme.Clamp(x,area.Left,area.Right-panel.Width),
                     Theme.Clamp(anchor.Top,area.Top,area.Bottom-panel.Height));
-                panel.Show();
             }
-            panel.Activate();
+            if(!panel.Visible)panel.Show();
+            panel.BringToFront();panel.Activate();
         }
         private void Run(ShelfCommand cmd,int arg){
             switch(cmd){
@@ -145,11 +162,13 @@ namespace FrameCutDesktop
                 enabled=new ShotStorage(root,pictures).ShowBubble;
                 if(!captured && enabled){bubble.Show();bubble.Arm();}else bubble.Hide();
                 if(panel.Visible)panel.RefreshItems();break;
-            case ShelfCommand.SelectFavorite: ShowPanel(true);panel.SelectFavorite(arg);break;
-            case ShelfCommand.Favorites: ShowPanel(true);break;
+            case ShelfCommand.Locate: captured=false;resumePanel=false;enabled=true;bubble.Reveal(true);bubble.Show();bubble.Arm();break;
+            case ShelfCommand.Reveal: Reveal(false);break;
+            case ShelfCommand.SelectFavorite: Reveal(true);panel.SelectFavorite(arg);break;
+            case ShelfCommand.Favorites: Reveal(true);break;
             case ShelfCommand.Collect:
                 bool active=panel.Visible && panel.ContainsFocus;
-                ShowPanel(!active);if(active)panel.AddAction();break;
+                Reveal(!active);if(active)panel.AddAction();break;
             case ShelfCommand.HideForCapture:
                 if(!captured)resumePanel=panel.Visible;
                 captured=true;panel.Hide();bubble.Hide();break;
@@ -174,11 +193,11 @@ namespace FrameCutDesktop
         private bool pressing,moved,right=true,folded;
         private Rectangle area;
         private int top;
-        private int Side { get {return Math.Max(36,Native.DpiForWindow(Handle)*42/96);} }
+        private int Side {get{return Math.Max(46,Native.DpiForWindow(Handle)*52/96);}}
         internal EdgeBubble(Icon icon,string root,Action open){
             this.icon=icon;this.open=open;positionFile=Path.Combine(root,"shelf-position.txt");
             FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;
-            AutoScaleMode=AutoScaleMode.None;DoubleBuffered=true;BackColor=Theme.Green;Cursor=Cursors.Hand;Text=Words.Pick("一帧中转站","FrameCut shelf");
+            AutoScaleMode=AutoScaleMode.None;DoubleBuffered=true;BackColor=Color.FromArgb(67,80,158);Cursor=Cursors.Hand;Text=Words.Pick("一帧中转站","FrameCut shelf");
             area=Screen.FromPoint(Cursor.Position).WorkingArea;top=area.Top+area.Height/3;
             if(File.Exists(positionFile)){
                 var p=File.ReadAllLines(positionFile);int y;
@@ -188,21 +207,51 @@ namespace FrameCutDesktop
                 }
             }
             idle.Tick+=delegate{idle.Stop();if(!pressing&&Visible&&!Bounds.Contains(Cursor.Position)){folded=true;DockSide();}};
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged+=DisplayChanged;
             DockSide();
+        }
+        private void DisplayChanged(object o,EventArgs e){
+            if(IsDisposed||!IsHandleCreated)return;
+            try{BeginInvoke((Action)delegate{if(!IsDisposed)Reveal(false);});}catch(InvalidOperationException){}
+        }
+        internal void Reveal(bool reset){
+            idle.Stop();folded=false;
+            var display=reset?Screen.FromPoint(Cursor.Position):Screen.FromRectangle(Bounds);
+            if(reset||!display.WorkingArea.IntersectsWith(area)){right=true;top=display.WorkingArea.Top+display.WorkingArea.Height/3;}
+            area=display.WorkingArea;
+            DockSide();
+            if(reset)Persist();
+            if(Visible)Arm();
+        }
+        private void Persist(){
+            try{var display=Screen.FromRectangle(Bounds);AtomicText.Write(positionFile,new[]{display.DeviceName,right?"R":"L",
+                ((int)((top-area.Top)*1000.0/Math.Max(1,area.Height))).ToString(CultureInfo.InvariantCulture)});}
+            catch(IOException){}catch(UnauthorizedAccessException){}
         }
         protected override bool ShowWithoutActivation {get{return true;}}
         protected override CreateParams CreateParams {get{var cp=base.CreateParams;cp.ExStyle|=0x80;return cp;}}
         internal void Arm(){idle.Stop();if(Visible&&!folded)idle.Start();}
         private void DockSide(){
-            int size=Side,w=folded?Math.Max(12,size/3):size;
+            int size=Side,w=folded?Math.Max(28,(size*3)/5):size;
             top=Theme.Clamp(top,area.Top,area.Bottom-size);
-            Bounds=new Rectangle(right?area.Right-w:area.Left,top,w,size);Invalidate();
+            Bounds=new Rectangle(right?area.Right-w:area.Left,top,w,size);
+            using(var path=Glass.Shape(new RectangleF(0,0,w,size),Math.Max(9,size/4))){
+                var old=Region;Region=new Region(path);if(old!=null)old.Dispose();
+            }
+            Invalidate();
         }
         protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);idle.Stop();if(folded){folded=false;DockSide();}}
         protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);if(!pressing)Arm();}
         protected override void OnPaint(PaintEventArgs e){
-            if(folded){using(var pen=new Pen(Theme.Mint,2)){int x=Width/2;e.Graphics.DrawLine(pen,x,Height/3,x,Height*2/3);}return;}
-            int pad=Side/6;e.Graphics.DrawIcon(icon,new Rectangle(pad,pad,Width-2*pad,Height-2*pad));
+            var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
+            Glass.Surface(g,new RectangleF(1,1,Width-3,Height-3),Side/4,Color.FromArgb(130,148,230),
+                Color.FromArgb(70,84,166),Color.FromArgb(219,229,255));
+            float unit=Math.Min(Width,Height);
+            if(!folded){Glass.Mark(g,new RectangleF(3,3,Width-6,Height-6));return;}
+            float x=Width/2f,y=Height/2f,dir=right?-1:1;
+            using(var pen=new Pen(Color.White,Math.Max(2,unit*.085f)){StartCap=LineCap.Round,EndCap=LineCap.Round,LineJoin=LineJoin.Round}){
+                g.DrawLines(pen,new[]{new PointF(x-dir*unit*.10f,y-unit*.20f),new PointF(x+dir*unit*.10f,y),new PointF(x-dir*unit*.10f,y+unit*.20f)});
+            }
         }
         protected override void OnMouseDown(MouseEventArgs e){if(e.Button!=MouseButtons.Left)return;idle.Stop();down=Cursor.Position;start=Location;pressing=true;moved=false;Capture=true;}
         protected override void OnMouseMove(MouseEventArgs e){
@@ -213,10 +262,9 @@ namespace FrameCutDesktop
         protected override void OnMouseUp(MouseEventArgs e){
             if(!pressing||e.Button!=MouseButtons.Left)return;pressing=false;Capture=false;
             if(moved){var display=Screen.FromPoint(Cursor.Position);area=display.WorkingArea;right=Cursor.Position.X>=area.Left+area.Width/2;
-                top=Top;DockSide();try{AtomicText.Write(positionFile,new[]{display.DeviceName,right?"R":"L",
-                    ((int)((top-area.Top)*1000.0/area.Height)).ToString(CultureInfo.InvariantCulture)});}catch(IOException){}}
+                top=Top;DockSide();Persist();}
             else open();Arm();
         }
-        protected override void Dispose(bool disposing){if(disposing)idle.Dispose();base.Dispose(disposing);}
+        protected override void Dispose(bool disposing){if(disposing){Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=DisplayChanged;idle.Dispose();}base.Dispose(disposing);}
     }
 }

@@ -6,16 +6,19 @@ using System.Windows.Forms;
 
 namespace FrameCutDesktop
 {
-    internal sealed class TransferPanel : Form
+    internal sealed class TransferPanel : GlassForm
     {
         private readonly ShotStorage storage;
         private readonly Action<SavedShot> pinHistory;
-        private readonly TabControl tabs = new TabControl();
+        private readonly GlassSwitch tabs=new GlassSwitch(Words.Pick("收藏夹","Favorites"),Words.Pick("历史记录","History"));
+        private readonly Panel content=new Panel{Dock=DockStyle.Fill,BackColor=Color.FromArgb(250,251,254)};
+        private readonly Label empty=Glass.Label("",12);
         private readonly ShelfList favorites = NewList(), history = NewList();
         private readonly Button add,remove,pin;
         private readonly FlowLayoutPanel targets;
         private readonly Label status;
         private readonly ContextMenuStrip addMenu = new ContextMenuStrip();
+        private readonly FullText preview=new FullText();
         private Favorite dragging, shownTarget;
         private DropStrip strip;
         private System.Collections.Generic.List<OpenTarget> currentOptions;
@@ -26,17 +29,26 @@ namespace FrameCutDesktop
             Text=Words.Pick("一帧截图 · 中转站","FrameCut · Shelf");
             Icon=icon; Font=Theme.Font(10); TopMost=true; ShowInTaskbar=false;
             AutoScaleDimensions=new SizeF(96,96); AutoScaleMode=AutoScaleMode.Dpi;
-            ClientSize=new Size(556,464); MinimumSize=new Size(390,315);
-            StartPosition=FormStartPosition.Manual; BackColor=Theme.Paper;
-            var layout=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=1,RowCount=4,Padding=new Padding(10)};
+            ClientSize=new Size(604,536); MinimumSize=new Size(415,340);
+            MinimizeBox=false;DoubleBuffered=true;
+            StartPosition=FormStartPosition.Manual; BackColor=Glass.Canvas;
+            var layout=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=1,RowCount=5,Padding=new Padding(16,10,16,12),BackColor=Color.Transparent};
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            var toolbar=new FlowLayoutPanel {Dock=DockStyle.Fill,AutoSize=true,WrapContents=true};
-            add=Theme.Button(Words.Pick("＋ 收藏","＋ Favorite"),AddAction,true);
-            remove=Theme.Button(Words.Pick("移除收藏","Remove"),RemoveSelected);
-            pin=Theme.Button(Words.Pick("贴到屏幕","Pin to screen"),PinSelected);
-            toolbar.Controls.AddRange(new Control[]{add,remove,pin});
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            var top=new TableLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,ColumnCount=3,BackColor=Color.Transparent,Padding=new Padding(0,0,0,6)};
+            top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            top.Controls.Add(new GlassMark{Size=new Size(35,35),Margin=new Padding(0,2,8,2)},0,0);
+            var title=Glass.Label(Words.Pick("中转站","Shelf"),16,true);title.Anchor=AnchorStyles.Left;top.Controls.Add(title,1,0);
+            add=Glass.Button(Words.Pick("＋ 收藏","＋ Favorite"),AddAction,true);top.Controls.Add(add,2,0);
+            var toolbar=new TableLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,ColumnCount=2,BackColor=Color.Transparent,Padding=new Padding(0,2,0,6)};
+            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            toolbar.Controls.Add(tabs,0,0);
+            remove=Glass.Button(Words.Pick("移除收藏","Remove"),RemoveSelected);
+            pin=Glass.Button(Words.Pick("贴到屏幕","Pin to screen"),PinSelected);
+            var actions=new FlowLayoutPanel{AutoSize=true,Anchor=AnchorStyles.Right,WrapContents=false,BackColor=Color.Transparent};
+            actions.Controls.AddRange(new Control[]{remove,pin});toolbar.Controls.Add(actions,1,0);
             addMenu.Items.Add(Words.Pick("选择文件…","Choose files…"),null,delegate{
                 using(var dlg=new OpenFileDialog{Multiselect=true,Filter=Words.Pick("所有文件|*.*","All files|*.*")})
                     if(dlg.ShowDialog(this)==DialogResult.OK) Guard(()=>AddItems(dlg.FileNames.Select(Favorite.FromPath).ToArray()));
@@ -48,16 +60,16 @@ namespace FrameCutDesktop
             addMenu.Items.Add(Words.Pick("收藏剪贴板文件或文字","Save clipboard files or text"),null,delegate {
                 Guard(()=>AddItems(Favorite.ReadDrop(Clipboard.GetDataObject())));
             });
-            tabs.Dock=DockStyle.Fill;
-            AddTab(Words.Pick("收藏夹","Favorites"),favorites);
-            AddTab(Words.Pick("截图历史","History"),history);
-            tabs.SelectedIndexChanged+=delegate {RefreshItems();};
-            targets=new FlowLayoutPanel {Dock=DockStyle.Fill,AutoSize=false,Height=64,AutoScroll=true,
-                WrapContents=false,BackColor=Color.White,Padding=new Padding(4)};
-            status=new Label{AutoSize=true,MaximumSize=new Size(510,0),ForeColor=Theme.Muted,Margin=new Padding(4,6,4,3)};
-            layout.Controls.Add(toolbar,0,0);layout.Controls.Add(tabs,0,1);layout.Controls.Add(status,0,2);layout.Controls.Add(targets,0,3);
-            Controls.Add(layout);
-            AcceptFavorites(this);AcceptFavorites(favorites);AcceptFavorites(add);AcceptFavorites(tabs);
+            var card=new GlassCard{Dock=DockStyle.Fill,Padding=new Padding(8),Margin=Padding.Empty};card.Controls.Add(content);
+            AddList(favorites);AddList(history);
+            empty.Dock=DockStyle.Fill;empty.AutoSize=false;empty.TextAlign=ContentAlignment.MiddleCenter;empty.BackColor=content.BackColor;
+            content.Controls.Add(empty);content.Controls.Add(preview);
+            tabs.Changed+=delegate{RefreshItems();};
+            targets=new FlowLayoutPanel {Dock=DockStyle.Fill,AutoSize=false,Height=60,AutoScroll=true,WrapContents=false,BackColor=Color.Transparent};
+            status=Glass.Label("",9);status.Margin=new Padding(3,6,3,2);status.MaximumSize=new Size(505,0);
+            layout.Controls.Add(top,0,0);layout.Controls.Add(toolbar,0,1);layout.Controls.Add(card,0,2);
+            layout.Controls.Add(status,0,3);layout.Controls.Add(targets,0,4);Controls.Add(layout);
+            AcceptFavorites(this);AcceptFavorites(favorites);AcceptFavorites(add);AcceptFavorites(tabs);AcceptFavorites(empty);AcceptFavorites(content);
             FormClosing+=delegate(object o,FormClosingEventArgs e){if(e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}};
             RefreshItems();
         }
@@ -66,16 +78,13 @@ namespace FrameCutDesktop
         {
             var list=new ShelfList{Dock=DockStyle.Fill,View=View.Details,FullRowSelect=true,HideSelection=false,
                 MultiSelect=false,BorderStyle=BorderStyle.None,HeaderStyle=ColumnHeaderStyle.Nonclickable,ShowItemToolTips=true};
-            list.Columns.Add(Words.Pick("名称","Name"),220);list.Columns.Add(Words.Pick("类型","Type"),72);
-            list.Columns.Add(Words.Pick("位置 / 内容","Location / content"),230);
-            list.Resize+=delegate{int w=list.ClientSize.Width;list.Columns[0].Width=Math.Max(108,w*42/100);
-                list.Columns[1].Width=72;list.Columns[2].Width=Math.Max(90,w-list.Columns[0].Width-88);};
+            list.StyleCards();
             return list;
         }
 
-        private void AddTab(string label,ListView list)
+        private void AddList(ListView list)
         {
-            var page=new TabPage(label){Padding=new Padding(3)};page.Controls.Add(list);tabs.TabPages.Add(page);
+            content.Controls.Add(list);
             list.SelectedIndexChanged+=delegate{RefreshTargets();};
             list.GiveFeedback+=delegate {if(strip!=null)strip.Place();};
             list.ItemDrag+=delegate(object sender,ItemDragEventArgs e){
@@ -92,9 +101,13 @@ namespace FrameCutDesktop
                     } finally {strip=null;dragging=null;}
                 });
             };
+            ((ShelfList)list).AttachMenu(list==history?Words.Pick("贴到屏幕","Pin to screen"):Words.Pick("打开所选项","Open selected item"),
+                delegate{if(list==history)PinSelected();else OpenSelected();},
+                list==history?Words.Pick("删除历史截图…","Delete from history…"):Words.Pick("从收藏夹移除","Remove from favorites"),
+                delegate{if(list==history)DeleteHistory();else RemoveSelected();});
             list.DoubleClick+=delegate{
                 if(list==history)PinSelected();
-                else if(Selected!=null)Guard(()=>OpenExisting(Selected,ShellTargets.For(Selected,this)[0]));
+                else OpenSelected();
             };
         }
 
@@ -103,10 +116,10 @@ namespace FrameCutDesktop
             var shot=row.Tag as SavedShot;
             return shot==null ? (Favorite)row.Tag : new Favorite(FavoriteKind.File,shot.Path);
         }
-        private ShelfList Current {get{return tabs.SelectedIndex==1?history:favorites;}}
+        private ShelfList Current {get{return tabs.Index==1?history:favorites;}}
         private Favorite Selected {get{return Current.SelectedItems.Count==0?null:Item(Current.SelectedItems[0]);}}
 
-        internal void ShowFavorites(){tabs.SelectedIndex=0;RefreshItems();}
+        internal void ShowFavorites(){tabs.Choose(0);RefreshItems();}
         internal void SelectFavorite(int key){
             foreach(ListViewItem row in favorites.Items)if(Item(row).SelectionKey==key){
                 row.Selected=true;row.EnsureVisible();break;
@@ -114,8 +127,8 @@ namespace FrameCutDesktop
         }
         internal void AddAction()
         {
-            if(tabs.SelectedIndex==1 && Selected!=null)Guard(()=>AddItems(new[]{Selected}));
-            else {tabs.SelectedIndex=0;addMenu.Show(add,0,add.Height);}
+            if(tabs.Index==1 && Selected!=null)Guard(()=>AddItems(new[]{Selected}));
+            else {tabs.Choose(0);addMenu.Show(add,0,add.Height);}
         }
 
         private void AcceptFavorites(Control target)
@@ -138,6 +151,18 @@ namespace FrameCutDesktop
         {
             var item=Selected;if(item==null||Current!=favorites)return;
             Guard(delegate{storage.Favorites.Change(new[]{item},false);RefreshItems();});
+        }
+        private void OpenSelected(){
+            var item=Selected;if(item==null)return;
+            if(item.Kind==FavoriteKind.Text)FullText.Expand(this,item.Value);
+            else Guard(()=>OpenExisting(item,ShellTargets.For(item,this)[0]));
+        }
+        private void DeleteHistory(){
+            if(Current!=history||history.SelectedItems.Count==0)return;
+            var shot=(SavedShot)history.SelectedItems[0].Tag;
+            if(MessageBox.Show(this,Words.Pick("删除这张应用内历史截图？","Delete this screenshot from app history?"),"FrameCut",
+                MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+            Guard(delegate{using(UserFiles.Enter())File.Delete(shot.Path);RefreshItems();});
         }
         private void PinSelected()
         {
@@ -165,6 +190,11 @@ namespace FrameCutDesktop
                     row.ImageIndex=list.Badge("PNG");list.Items.Add(row);if(before!=null&&before.Same(Item(row)))row.Selected=true;
                 }
             }finally{list.EndUpdate();}
+            bool any=list.Items.Count!=0;
+            favorites.Visible=list==favorites&&any;history.Visible=list==history&&any;
+            empty.Text=list==favorites?Words.Pick("拖入文件或文字，开始收藏","Drop files or text to start your collection"):
+                Words.Pick("还没有截图","No screenshots yet");
+            empty.Visible=!any;preview.SendToBack();
             remove.Visible=list==favorites;pin.Visible=list==history;RefreshTargets();
         }
 
@@ -173,18 +203,20 @@ namespace FrameCutDesktop
             if(targets==null || status==null)return;
             var item=Selected;
             remove.Enabled=item!=null;pin.Enabled=item!=null;
+            preview.ShowItem(item);
             if(item!=null && shownTarget!=null && shownTarget.Same(item))return;
             shownTarget=item;
             currentOptions=null;
             while(targets.Controls.Count>0)targets.Controls[0].Dispose();
             status.Text=item==null?Words.Pick("拖入文件、文件夹或文字以收藏","Drop files, folders or text to save a favorite"):
                 Words.Pick("打开方式 · 拖到下方应用，或直接拖到其他窗口","Open with · Drop on an app below, or drag to another window");
+            targets.Visible=item!=null;
             if(item==null)return;
             Guard(delegate{
                 currentOptions=ShellTargets.For(item,this);
                 foreach(var option in currentOptions){
                     var action=option;
-                    var button=Theme.Button(action.Label,()=>Guard(()=>OpenExisting(item,action)));
+                    var button=Glass.Button(action.Label,()=>Guard(()=>OpenExisting(item,action)));
                     button.AllowDrop=true;
                     button.DragEnter+=delegate(object s,DragEventArgs e){e.Effect=dragging!=null && dragging.Same(item)?DragDropEffects.Copy:DragDropEffects.None;};
                     button.DragDrop+=delegate(object s,DragEventArgs e){
