@@ -21,7 +21,7 @@ namespace FrameCutDesktop
 
         internal void StyleCards(){
             View=View.Details;BorderStyle=BorderStyle.None;HeaderStyle=ColumnHeaderStyle.None;
-            FullRowSelect=true;MultiSelect=false;HideSelection=false;BackColor=Color.FromArgb(250,251,254);
+            FullRowSelect=true;MultiSelect=false;HideSelection=false;BackColor=Glass.Sheet;
             icons.ImageSize=new Size(48,54);
             Columns.Clear();Columns.Add("",160);
             Resize+=delegate{Columns[0].Width=Math.Max(40,ClientSize.Width-SystemInformation.VerticalScrollBarWidth-2);};
@@ -47,7 +47,7 @@ namespace FrameCutDesktop
             Rectangle r=e.Bounds;using(var bg=new SolidBrush(BackColor))g.FillRectangle(bg,r);
             int gap=Glass.Px(this,7),iconSize=Math.Min(r.Height-2*gap,Glass.Px(this,35));
             if(e.Item.Selected)Glass.Surface(g,new RectangleF(r.X+2,r.Y+2,r.Width-5,r.Height-4),gap+2,
-                Color.FromArgb(232,236,255),Color.FromArgb(222,234,251),Color.FromArgb(195,208,243));
+                Glass.SelectionLight,Glass.SelectionShade,Glass.SelectionRim);
             int x=r.Left+gap, y=r.Top+(r.Height-iconSize)/2;
             var f=e.Item.Tag as Favorite;
             if(e.Item.Tag is SavedShot && e.Item.ImageIndex>=0 && e.Item.ImageIndex<icons.Images.Count)
@@ -55,8 +55,8 @@ namespace FrameCutDesktop
             else{
                 string kind=f==null?"PNG":f.Kind==FavoriteKind.Text?"Aa":f.Kind==FavoriteKind.Folder?"▱":Path.GetExtension(f.Value).TrimStart('.').ToUpperInvariant();
                 if(kind.Length>4)kind=kind.Substring(0,4);
-                Color tint=f!=null&&f.Kind==FavoriteKind.Folder?Color.FromArgb(204,229,250):kind=="PDF"?Color.FromArgb(255,222,216):
-                    f!=null&&f.Kind==FavoriteKind.Text?Color.FromArgb(232,220,253):Color.FromArgb(219,233,242);
+                Color tint=f!=null&&f.Kind==FavoriteKind.Folder?Color.FromArgb(202,231,211):kind=="PDF"?Color.FromArgb(255,222,216):
+                    f!=null&&f.Kind==FavoriteKind.Text?Color.FromArgb(222,237,203):Color.FromArgb(218,233,223);
                 Glass.Surface(g,new RectangleF(x,y,iconSize,iconSize),gap+1,ControlPaint.LightLight(tint),tint,Color.White);
                 TextRenderer.DrawText(g,kind,Font,new Rectangle(x,y,iconSize,iconSize),Glass.Accent,
                     TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPadding);
@@ -70,7 +70,7 @@ namespace FrameCutDesktop
             TextRenderer.DrawText(g,e.Item.Text,Font,new Rectangle(left,r.Top+3,Math.Max(1,r.Right-left-gap),half),Glass.Ink,flags);
             using(var small=Theme.Font(8.5f))TextRenderer.DrawText(g,detail,small,new Rectangle(left,r.Top+half-1,
                 Math.Max(1,r.Right-left-gap),half-3),Glass.Muted,flags);
-            if(!e.Item.Selected)using(var line=new Pen(Color.FromArgb(230,235,243)))g.DrawLine(line,left,r.Bottom-1,r.Right-gap,r.Bottom-1);
+            if(!e.Item.Selected)using(var line=new Pen(Color.FromArgb(225,235,225)))g.DrawLine(line,left,r.Bottom-1,r.Right-gap,r.Bottom-1);
         }
         internal int Badge(string type){
             int index;

@@ -11,7 +11,7 @@ namespace FrameCutDesktop
         private readonly ShotStorage storage;
         private readonly Action<SavedShot> pinHistory;
         private readonly GlassSwitch tabs=new GlassSwitch(Words.Pick("收藏夹","Favorites"),Words.Pick("历史记录","History"));
-        private readonly Panel content=new Panel{Dock=DockStyle.Fill,BackColor=Color.FromArgb(250,251,254)};
+        private readonly Panel content=new Panel{Dock=DockStyle.Fill,BackColor=Glass.Sheet};
         private readonly Label empty=Glass.Label("",12);
         private readonly ShelfList favorites = NewList(), history = NewList();
         private readonly Button add,remove,pin;
@@ -39,7 +39,7 @@ namespace FrameCutDesktop
             var top=new TableLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,ColumnCount=3,BackColor=Color.Transparent,Padding=new Padding(0,0,0,6)};
             top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
             top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            top.Controls.Add(new GlassMark{Size=new Size(35,35),Margin=new Padding(0,2,8,2)},0,0);
+            top.Controls.Add(new BrandIcon{Size=new Size(35,35),Margin=new Padding(0,2,8,2)},0,0);
             var title=Glass.Label(Words.Pick("中转站","Shelf"),16,true);title.Anchor=AnchorStyles.Left;top.Controls.Add(title,1,0);
             add=Glass.Button(Words.Pick("＋ 收藏","＋ Favorite"),AddAction,true);top.Controls.Add(add,2,0);
             var toolbar=new TableLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,ColumnCount=2,BackColor=Color.Transparent,Padding=new Padding(0,2,0,6)};

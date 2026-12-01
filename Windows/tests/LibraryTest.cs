@@ -23,6 +23,23 @@ internal static class LibraryTest
         Directory.CreateDirectory(folder);form.TopMost=true;form.BringToFront();form.Activate();Pump(220);Native.DwmFlush();
         using(var image=Native.GrabScreen(form.RectangleToScreen(form.ClientRectangle)))image.Save(Path.Combine(folder,name+".png"),ImageFormat.Png);
     }
+    private static void CheckBrandArtwork(){
+        using(var stream=typeof(LibraryTest).Assembly.GetManifestResourceStream("FrameCut.ico"))
+        using(var original=new Icon(stream,128,128))
+        using(var reference=original.ToBitmap())
+        using(var badge=new BrandIcon{Size=reference.Size})
+        using(var actual=new Bitmap(reference.Width,reference.Height)){
+            badge.DrawToBitmap(actual,badge.ClientRectangle);
+            int opaque=0,match=0;
+            for(int y=0;y<actual.Height;y++)for(int x=0;x<actual.Width;x++){
+                Color a=actual.GetPixel(x,y),b=reference.GetPixel(x,y);
+                if(b.A!=255)continue;
+                opaque++;
+                if(Math.Abs(a.R-b.R)+Math.Abs(a.G-b.G)+Math.Abs(a.B-b.B)<6)match++;
+            }
+            Check(opaque>1000 && match>=opaque*.99,"brand badge matches embedded original icon artwork");
+        }
+    }
     private static void ExampleImages(ShotStorage storage){
         for(int i=0;i<6;i++)using(var image=new Bitmap(340,185))using(var g=Graphics.FromImage(image)){
             g.SmoothingMode=SmoothingMode.AntiAlias;
@@ -35,6 +52,7 @@ internal static class LibraryTest
         }
     }
     internal static void Run(){
+        CheckBrandArtwork();
         string dir=Path.Combine(Path.GetTempPath(),"FrameCut-layout-"+Guid.NewGuid().ToString("N"));
         var storage=new ShotStorage(dir,dir);
         string original=string.Join("\n",Enumerable.Range(1,12).Select(i=>"第 "+i+" 段　可在此处阅读收藏的完整文字，拖动滚动条继续阅读。"))+"\nEND-最后一行";
@@ -78,9 +96,10 @@ internal static class LibraryTest
             Field<CaptureOverlay>(app,"editor").Close();Pump(130);
             Check(bubble.Visible&&panel.Visible,"cancelling capture restores the edge handle and open shelf");
             panel.Close();summon();panel.Close();
-            client.Send(ShelfCommand.Locate);Pump(100);
+            client.Send(ShelfCommand.Locate);Pump(100);Picture(bubble,"edge-expanded");
             var savedPointer=Cursor.Position;Cursor.Position=Screen.FromControl(bubble).WorkingArea.Location+new Size(80,90);bubble.Arm();Pump(2000);
             Check(bubble.Visible&&bubble.Width>=28&&bubble.Width<bubble.Height&&Screen.FromControl(bubble).WorkingArea.Contains(bubble.Bounds),"idle handle remains visible and fully on screen");
+            Picture(bubble,"edge-folded");
             Cursor.Position=savedPointer;panel.ShowFavorites();panel.Show();Pump(40);var row=picks.Items.Cast<ListViewItem>().First(r=>((Favorite)r.Tag).Kind==FavoriteKind.File);
             picks.Items[0].Selected=true;row.EnsureVisible();
             int coords=((row.Bounds.Top+row.Bounds.Height/2)<<16)|28;

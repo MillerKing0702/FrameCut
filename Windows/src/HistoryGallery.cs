@@ -38,7 +38,7 @@ namespace FrameCutDesktop
             AutoScroll = true;
             DoubleBuffered = true;
             ResizeRedraw = true;
-            BackColor = Color.FromArgb(250,251,254);
+            BackColor = Glass.Sheet;
             TabStop = true;
             AccessibleName = Words.Pick("截图历史", "History");
             edgeScroll = new System.Windows.Forms.Timer { Interval = 20 };
@@ -141,12 +141,12 @@ namespace FrameCutDesktop
                 int pad=Glass.Px(this,5),footer=Glass.Px(this,28);
                 var imageArea=new Rectangle(tile.Left+pad,tile.Top+pad,Math.Max(1,tile.Width-2*pad),Math.Max(1,tile.Height-footer-pad));
                 bool picked=selected.Contains(index);
-                Glass.Surface(e.Graphics,tile,Glass.Px(this,11),picked?Color.FromArgb(231,237,255):Color.White,
-                    picked?Color.FromArgb(222,233,255):Color.FromArgb(245,248,253),picked?Glass.Accent:Color.FromArgb(219,227,238));
+                Glass.Surface(e.Graphics,tile,Glass.Px(this,11),picked?Glass.SelectionLight:Color.White,
+                    picked?Glass.SelectionShade:Glass.Sheet,picked?Glass.Accent:Glass.Line);
                 using(var cut=Glass.Shape(imageArea,Glass.Px(this,8))){
                     var state=e.Graphics.Save();
                     e.Graphics.SetClip(cut,System.Drawing.Drawing2D.CombineMode.Intersect);
-                    using(var fill=new SolidBrush(Color.FromArgb(229,234,242)))e.Graphics.FillRectangle(fill,imageArea);
+                    using(var fill=new SolidBrush(Color.FromArgb(225,236,226)))e.Graphics.FillRectangle(fill,imageArea);
                     Bitmap thumbnail;string path=shots[index].Path;
                     if(thumbnails.TryGetValue(path,out thumbnail)){
                         if(thumbnail!=null)e.Graphics.DrawImage(thumbnail,Theme.Fit(thumbnail.Size,imageArea));

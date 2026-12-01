@@ -82,8 +82,7 @@ namespace FrameCutDesktop
         internal FrameCutApp(ShotStorage storage, bool trayOnly)
         {
             this.storage = storage;
-            using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("FrameCut.ico"))
-            using (var loaded = new Icon(resource)) appIcon = (Icon)loaded.Clone();
+            appIcon = FrameCutIcon.Load(32);
 
             home = new HomeWindow(storage, appIcon, CaptureNow, ShowSettings, ()=>Shelf(ShelfCommand.Reveal,true), key=>Shelf(ShelfCommand.SelectFavorite,true,key), PinFromHistory, RefreshShelf);
             hotkey = new ShortcutWindow(storage.Shortcuts, CanRun, Run, ShowHistory);

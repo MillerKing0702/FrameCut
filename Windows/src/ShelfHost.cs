@@ -104,14 +104,13 @@ namespace FrameCutDesktop
                 throw new InvalidOperationException("The transfer shelf requires standard user privileges.");
             this.root=root;this.pictures=pictures;
             var storage=new ShotStorage(root,pictures);Words.Use(storage.Language);enabled=storage.ShowBubble;
-            using(var stream=typeof(ShelfHost).Assembly.GetManifestResourceStream("FrameCut.ico"))
-            using(var image=new Icon(stream))icon=(Icon)image.Clone();
+            icon=FrameCutIcon.Load(32);
             panel=new TransferPanel(storage,icon,shot=>{
                 byte[] key=HistoryKey(shot.Path); if(key==null)return;
                 IntPtr target=ShelfClient.FindWindow(null,"FrameCut commands");
                 if(target!=IntPtr.Zero)Native.PostMessage(target,ShelfClient.PinMessage,(IntPtr)BitConverter.ToInt32(key,0),(IntPtr)BitConverter.ToInt32(key,4));
             });
-            bubble=new EdgeBubble(icon,root,()=>{if(panel.Visible)panel.Hide();else ShowPanel(false);});
+            bubble=new EdgeBubble(root,()=>{if(panel.Visible)panel.Hide();else ShowPanel(false);});
             panel.VisibleChanged+=delegate{if(!panel.Visible && enabled&&!captured)bubble.Arm();};
             var ui=panel.Handle;
             var parentHandle=OpenProcess(0x00100000,false,parent);
@@ -185,7 +184,6 @@ namespace FrameCutDesktop
 
     internal sealed class EdgeBubble : Form
     {
-        private readonly Icon icon;
         private readonly string positionFile;
         private readonly Action open;
         private readonly System.Windows.Forms.Timer idle=new System.Windows.Forms.Timer{Interval=1800};
@@ -194,10 +192,10 @@ namespace FrameCutDesktop
         private Rectangle area;
         private int top;
         private int Side {get{return Math.Max(46,Native.DpiForWindow(Handle)*52/96);}}
-        internal EdgeBubble(Icon icon,string root,Action open){
-            this.icon=icon;this.open=open;positionFile=Path.Combine(root,"shelf-position.txt");
+        internal EdgeBubble(string root,Action open){
+            this.open=open;positionFile=Path.Combine(root,"shelf-position.txt");
             FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;
-            AutoScaleMode=AutoScaleMode.None;DoubleBuffered=true;BackColor=Color.FromArgb(67,80,158);Cursor=Cursors.Hand;Text=Words.Pick("一帧中转站","FrameCut shelf");
+            AutoScaleMode=AutoScaleMode.None;DoubleBuffered=true;BackColor=Theme.Green;Cursor=Cursors.Hand;Text=Words.Pick("一帧中转站","FrameCut shelf");
             area=Screen.FromPoint(Cursor.Position).WorkingArea;top=area.Top+area.Height/3;
             if(File.Exists(positionFile)){
                 var p=File.ReadAllLines(positionFile);int y;
@@ -244,13 +242,16 @@ namespace FrameCutDesktop
         protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);if(!pressing)Arm();}
         protected override void OnPaint(PaintEventArgs e){
             var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
-            Glass.Surface(g,new RectangleF(1,1,Width-3,Height-3),Side/4,Color.FromArgb(130,148,230),
-                Color.FromArgb(70,84,166),Color.FromArgb(219,229,255));
-            float unit=Math.Min(Width,Height);
-            if(!folded){Glass.Mark(g,new RectangleF(3,3,Width-6,Height-6));return;}
-            float x=Width/2f,y=Height/2f,dir=right?-1:1;
-            using(var pen=new Pen(Color.White,Math.Max(2,unit*.085f)){StartCap=LineCap.Round,EndCap=LineCap.Round,LineJoin=LineJoin.Round}){
-                g.DrawLines(pen,new[]{new PointF(x-dir*unit*.10f,y-unit*.20f),new PointF(x+dir*unit*.10f,y),new PointF(x-dir*unit*.10f,y+unit*.20f)});
+            Glass.Surface(g,new RectangleF(1,1,Width-3,Height-3),Side/4,Color.FromArgb(56,107,80),
+                Theme.Green,Color.FromArgb(219,240,217));
+            if(!folded){
+                FrameCutIcon.Draw(g,new Rectangle(2,2,Width-4,Height-4));return;
+            }
+            int pad=Math.Max(2,Width/12),side=Width-2*pad;
+            FrameCutIcon.Draw(g,new Rectangle(pad,(Height-side)/3,side,side));
+            float x=Width/2f,y=Height*.81f,dir=right?-1:1;
+            using(var pen=new Pen(Theme.Mint,Math.Max(1.6f,Width*.065f)){StartCap=LineCap.Round,EndCap=LineCap.Round,LineJoin=LineJoin.Round}){
+                g.DrawLines(pen,new[]{new PointF(x-dir*Width*.08f,y-Width*.12f),new PointF(x+dir*Width*.08f,y),new PointF(x-dir*Width*.08f,y+Width*.12f)});
             }
         }
         protected override void OnMouseDown(MouseEventArgs e){if(e.Button!=MouseButtons.Left)return;idle.Stop();down=Cursor.Position;start=Location;pressing=true;moved=false;Capture=true;}

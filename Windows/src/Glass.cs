@@ -8,8 +8,14 @@ namespace FrameCutDesktop
 {
     internal static class Glass
     {
-        internal static readonly Color Ink=Color.FromArgb(30,39,59), Muted=Color.FromArgb(88,102,126),
-            Accent=Color.FromArgb(65,81,170), Canvas=Color.FromArgb(240,244,251);
+        internal static readonly Color Ink=Theme.Ink, Muted=Theme.Muted, Accent=Theme.Green,
+            Canvas=Color.FromArgb(239,246,239), Sheet=Color.FromArgb(248,251,247),
+            Inspector=Color.FromArgb(239,247,239), Line=Color.FromArgb(204,222,208),
+            SelectionLight=Color.FromArgb(230,247,222), SelectionShade=Color.FromArgb(207,234,210),
+            SelectionRim=Color.FromArgb(150,194,158);
+        internal static void SegmentTrack(Graphics g,RectangleF bounds,int radius){
+            Surface(g,bounds,radius,Color.FromArgb(196,220,202),Color.FromArgb(220,235,217),Color.FromArgb(179,204,184));
+        }
         internal static int Px(Control c,int value){return (int)Math.Round(value*(c.IsHandleCreated?Native.DpiForWindow(c.Handle):96)/96.0);}
         internal static GraphicsPath Shape(RectangleF r,float radius){
             var path=new GraphicsPath();float d=Math.Min(radius*2,Math.Min(r.Width,r.Height));
@@ -24,9 +30,9 @@ namespace FrameCutDesktop
         }
         internal static void Wash(Graphics g,Rectangle canvas,Rectangle paint){
             if(canvas.Width<1||canvas.Height<1)return;
-            using(var brush=new LinearGradientBrush(canvas,Color.FromArgb(214,238,246),Color.FromArgb(229,219,249),22f))
+            using(var brush=new LinearGradientBrush(canvas,Color.FromArgb(185,222,201),Color.FromArgb(223,237,204),22f))
                 g.FillRectangle(brush,paint);
-            using(var brush=new LinearGradientBrush(canvas,Color.FromArgb(0,255,255,255),Color.FromArgb(230,248,250,253),88f))
+            using(var brush=new LinearGradientBrush(canvas,Color.FromArgb(0,255,255,255),Color.FromArgb(228,245,250,244),88f))
                 g.FillRectangle(brush,paint);
         }
         // Rounded controls must replace their entire native backing surface after a layout or state change.
@@ -45,16 +51,7 @@ namespace FrameCutDesktop
             var segment=control.Parent as GlassSwitch;
             if(segment!=null){
                 var r=new RectangleF(-control.Left,-control.Top,segment.Width-1,segment.Height-1);
-                Surface(g,r,Px(segment,12),Color.FromArgb(215,225,240),Color.FromArgb(231,237,246),Color.FromArgb(202,214,231));
-            }
-        }
-        internal static void Mark(Graphics g,RectangleF r){
-            g.SmoothingMode=SmoothingMode.AntiAlias;
-            Surface(g,r,r.Width*.29f,Color.FromArgb(126,150,244),Color.FromArgb(68,87,179),Color.FromArgb(192,206,255));
-            using(var pen=new Pen(Color.White,r.Width*.072f){StartCap=LineCap.Round,EndCap=LineCap.Round,LineJoin=LineJoin.Round}){
-                float x=r.Left,y=r.Top,w=r.Width;
-                g.DrawLines(pen,new[]{new PointF(x+w*.29f,y+w*.58f),new PointF(x+w*.29f,y+w*.30f),new PointF(x+w*.59f,y+w*.30f)});
-                g.DrawLines(pen,new[]{new PointF(x+w*.42f,y+w*.71f),new PointF(x+w*.71f,y+w*.71f),new PointF(x+w*.71f,y+w*.42f)});
+                SegmentTrack(g,r,Px(segment,12));
             }
         }
         internal static Label Label(string text,float size,bool bold=false){
@@ -88,7 +85,7 @@ namespace FrameCutDesktop
         protected override void OnPaint(PaintEventArgs e){
             base.OnPaint(e);e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
             var r=new RectangleF(1,1,Width-3,Height-4);
-            Glass.Surface(e.Graphics,r,Glass.Px(this,15),Color.FromArgb(248,255,255,255),Color.FromArgb(225,249,251,255),Color.White);
+            Glass.Surface(e.Graphics,r,Glass.Px(this,15),Color.FromArgb(248,255,255,255),Color.FromArgb(225,246,252,245),Color.White);
         }
     }
 
@@ -111,10 +108,10 @@ namespace FrameCutDesktop
             var r=new RectangleF(1,1,Width-3,Height-3);
             bool filled=Primary&&Enabled;
             if(!Segment || Selected || hot){
-                Color c1=filled?Color.FromArgb(104,124,224):Color.White;
-                Color c2=filled?Color.FromArgb(68,85,179):Color.FromArgb(244,247,252);
-                if(pressed || hot && !Segment)c2=filled?Glass.Accent:Color.FromArgb(222,231,249);
-                Glass.Surface(g,r,Glass.Px(this,Segment?9:11),c1,c2,filled?Color.FromArgb(90,107,200):Color.FromArgb(207,217,230));
+                Color c1=filled?Color.FromArgb(48,104,78):Color.White;
+                Color c2=filled?Theme.Green:Selected?Glass.SelectionLight:Glass.Sheet;
+                if(pressed || hot && !Segment)c2=filled?Glass.Accent:Glass.SelectionShade;
+                Glass.Surface(g,r,Glass.Px(this,Segment?9:11),c1,c2,filled?Theme.Green:Selected?Glass.SelectionRim:Glass.Line);
             }
             var color=!Enabled?Color.Gray:filled?Color.White:Segment&&!Selected?Glass.Muted:Glass.Ink;
             TextRenderer.DrawText(g,Text,Font,ClientRectangle,color,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
@@ -145,13 +142,41 @@ namespace FrameCutDesktop
             for(int i=0;i<2;i++)buttons[i].SetBounds(pad+i*w,pad,w,Height-2*pad);
         }
         protected override void OnPaint(PaintEventArgs e){base.OnPaint(e);e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;Glass.Under(e.Graphics,this);
-            Glass.Surface(e.Graphics,new RectangleF(0,0,Width-1,Height-1),Glass.Px(this,12),
-                Color.FromArgb(215,225,240),Color.FromArgb(231,237,246),Color.FromArgb(202,214,231));}
+            Glass.SegmentTrack(e.Graphics,new RectangleF(0,0,Width-1,Height-1),Glass.Px(this,12));}
     }
 
-    internal sealed class GlassMark : Control
+    internal static class FrameCutIcon
     {
-        internal GlassMark(){SetStyle(ControlStyles.SupportsTransparentBackColor,true);BackColor=Color.Transparent;Size=new Size(42,42);}
-        protected override void OnPaint(PaintEventArgs e){float w=Math.Min(Width,Height)-3;Glass.Mark(e.Graphics,new RectangleF(1,1,w,w));}
+        internal static Icon Load(int pixels){
+            using(var stream=typeof(FrameCutIcon).Assembly.GetManifestResourceStream("FrameCut.ico"))
+            using(var icon=new Icon(stream,pixels,pixels))return (Icon)icon.Clone();
+        }
+
+        // All in-app brand surfaces use the same high-resolution artwork as the EXE and tray.
+        private static readonly Lazy<Bitmap> artwork=new Lazy<Bitmap>(delegate{
+            using(var icon=Load(128))return icon.ToBitmap();
+        });
+
+        internal static void Draw(Graphics graphics,Rectangle bounds){
+            int side=Math.Min(bounds.Width,bounds.Height);
+            if(side<1)return;
+            var target=new Rectangle(bounds.X+(bounds.Width-side)/2,bounds.Y+(bounds.Height-side)/2,side,side);
+            var state=graphics.Save();
+            try{
+                graphics.InterpolationMode=InterpolationMode.HighQualityBicubic;
+                graphics.PixelOffsetMode=PixelOffsetMode.Half;
+                Bitmap image=artwork.Value;
+                using(var edges=new System.Drawing.Imaging.ImageAttributes()){
+                    edges.SetWrapMode(WrapMode.TileFlipXY);
+                    graphics.DrawImage(image,target,0,0,image.Width,image.Height,GraphicsUnit.Pixel,edges);
+                }
+            }finally{graphics.Restore(state);}
+        }
+    }
+
+    internal sealed class BrandIcon : Control
+    {
+        internal BrandIcon(){SetStyle(ControlStyles.SupportsTransparentBackColor,true);BackColor=Color.Transparent;Size=new Size(42,42);}
+        protected override void OnPaint(PaintEventArgs e){FrameCutIcon.Draw(e.Graphics,ClientRectangle);}
     }
 }

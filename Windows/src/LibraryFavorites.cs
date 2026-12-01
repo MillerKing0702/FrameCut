@@ -19,7 +19,7 @@ namespace FrameCutDesktop
         internal int Total {get;private set;}
         internal LibraryFavorites(ShotStorage storage,Action<int> transfer,Action changed){
             this.storage=storage;this.transfer=transfer;this.changed=changed;
-            BackColor=Color.FromArgb(250,251,254);
+            BackColor=Glass.Sheet;
             var layout=new TableLayoutPanel{Dock=DockStyle.Fill,RowCount=3,ColumnCount=1,BackColor=BackColor};
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));

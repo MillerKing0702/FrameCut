@@ -49,7 +49,7 @@ namespace FrameCutDesktop
                 Padding=new Padding(0,6,0,11)};
             header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));header.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            header.Controls.Add(new GlassMark{Anchor=AnchorStyles.Left,Margin=new Padding(2,2,11,2)},0,0);
+            header.Controls.Add(new BrandIcon{Anchor=AnchorStyles.Left,Margin=new Padding(2,2,11,2)},0,0);
             var brand=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoSize=true,BackColor=Color.Transparent};
             brand.Controls.Add(Glass.Label(Words.Pick("一帧截图","FrameCut"),16,true));
             shortcut=Glass.Label("",9);brand.Controls.Add(shortcut);header.Controls.Add(brand,1,0);
@@ -69,7 +69,7 @@ namespace FrameCutDesktop
             nav.Controls.Add(selectButton,2,0);layout.Controls.Add(nav,0,1);
 
             var card=new GlassCard{Dock=DockStyle.Fill,Margin=Padding.Empty,Padding=new Padding(10)};
-            historyPage=new Panel{Dock=DockStyle.Fill,BackColor=Color.FromArgb(250,251,254)};
+            historyPage=new Panel{Dock=DockStyle.Fill,BackColor=Glass.Sheet};
             gallery=new HistoryGallery{Dock=DockStyle.Fill,Margin=Padding.Empty,Font=Theme.Font(9f)};
             gallery.OpenImage+=ViewShot;gallery.SelectionChanged+=UpdateSelection;gallery.DeleteRequested+=DeleteShots;
             help=Glass.Label(Words.Pick("单击预览    ·    Ctrl 加选    ·    拖动连选","Click to preview   ·   Ctrl-click to select   ·   Drag for a range"),9);
