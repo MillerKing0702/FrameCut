@@ -2,7 +2,6 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace FrameCutDesktop
@@ -10,6 +9,9 @@ namespace FrameCutDesktop
     internal sealed class PinnedShot : Form
     {
         private readonly Bitmap bitmap;
+        private readonly PinSurface surface = new PinSurface();
+        private Rectangle pendingZoom;
+        private double wheelScale;
         private readonly ContextMenuStrip menu;
         private Point down;
         private Rectangle initial;
@@ -46,68 +48,57 @@ namespace FrameCutDesktop
         {
             get {
                 CreateParams parameters = base.CreateParams;
-                parameters.ExStyle |= 0x80;
+                parameters.ExStyle |= 0x80 | 0x80000; // WS_EX_TOOLWINDOW | WS_EX_LAYERED
                 return parameters;
             }
         }
 
-        [StructLayout(LayoutKind.Sequential)]
-        private struct WindowPosition
+        protected override void OnShown(EventArgs e)
         {
-            internal IntPtr Window, After;
-            internal int X, Y, Width, Height;
-            internal uint Flags;
-        }
-
-        protected override void WndProc(ref Message message)
-        {
-            const int wmWindowPosChanging = 0x46;
-            const uint noSize = 1, noCopyBits = 0x100;
-            if (message.Msg == wmWindowPosChanging && message.LParam != IntPtr.Zero) {
-                var position = (WindowPosition)Marshal.PtrToStructure(message.LParam, typeof(WindowPosition));
-                if ((position.Flags & noSize) == 0) {
-                    position.Flags |= noCopyBits;
-                    Marshal.StructureToPtr(position, message.LParam, false);
-                }
-            }
-            base.WndProc(ref message);
+            surface.Present(Handle, Bounds, PaintFrame);
+            base.OnShown(e);
         }
 
         private void ResizePin(Rectangle target)
         {
             if (target == Bounds) return;
-            Bounds = target;
-            // A scaled bitmap changes every client pixel, including the previous selection border.
-            // Complete the full back-buffer before the next wheel or corner-drag event.
-            Invalidate();
-            Update();
+            surface.Present(Handle, target, PaintFrame);
+            UpdateBounds(); // ULW changes the native rectangle without a WinForms layout notification.
+        }
+
+        private void FlushZoom()
+        {
+            Rectangle target = pendingZoom;
+            pendingZoom = Rectangle.Empty;
+            if (!target.IsEmpty && !IsDisposed && IsHandleCreated) ResizePin(target);
         }
 
         internal void SetSelected(bool selected)
         {
             if (SelectedPin == selected) return;
+            FlushZoom();
             SelectedPin = selected;
-            Invalidate();
+            wheelScale = 0;
+            if (IsHandleCreated) surface.Present(Handle, Bounds, PaintFrame);
             if (SelectionChanged != null) SelectionChanged(this, EventArgs.Empty);
         }
 
         private int Dp(int size) { return (size * Native.DpiForWindow(Handle) + 48) / 96; }
 
-        protected override void OnPaint(PaintEventArgs e)
+        private void PaintFrame(Graphics g, Rectangle target)
         {
-            var g = e.Graphics;
             g.InterpolationMode = InterpolationMode.Bilinear;
             g.PixelOffsetMode = PixelOffsetMode.Half;
             int border = Dp(3);
-            if (ClientSize == bitmap.Size) g.DrawImageUnscaled(bitmap, Point.Empty);
-            else g.DrawImage(bitmap, ClientRectangle);
+            if (target.Size == bitmap.Size) g.DrawImageUnscaled(bitmap, Point.Empty);
+            else g.DrawImage(bitmap, target, 0, 0, bitmap.Width, bitmap.Height, GraphicsUnit.Pixel);
             using (var pen = new Pen(SelectedPin ? Theme.Red : Theme.Mint, border)) {
                 pen.Alignment = PenAlignment.Inset;
-                g.DrawRectangle(pen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+                g.DrawRectangle(pen, 0, 0, target.Width - 1, target.Height - 1);
             }
             using (var pen = new Pen(SelectedPin ? Theme.Red : Theme.Mint, Dp(2))) {
                 int s = Dp(12);
-                int r = ClientSize.Width - 2, b = ClientSize.Height - 2;
+                int r = target.Width - 2, b = target.Height - 2;
                 g.DrawLines(pen, new[] { new Point(1,s),new Point(1,1),new Point(s,1) });
                 g.DrawLines(pen, new[] { new Point(r-s,1),new Point(r,1),new Point(r,s) });
                 g.DrawLines(pen, new[] { new Point(1,b-s),new Point(1,b),new Point(s,b) });
@@ -125,6 +116,8 @@ namespace FrameCutDesktop
         {
             base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left) return;
+            FlushZoom();
+            wheelScale = 0;
             tracking = true;
             moved = false;
             down = Cursor.Position;
@@ -169,28 +162,27 @@ namespace FrameCutDesktop
             }
         }
 
-        private int wheelRemainder;
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
-            if (!SelectedPin || tracking) return;
-            wheelRemainder += e.Delta;
-            int steps = wheelRemainder / SystemInformation.MouseWheelScrollDelta;
-            if (steps == 0) return;
-            wheelRemainder %= SystemInformation.MouseWheelScrollDelta;
+            if (!SelectedPin || tracking || e.Delta == 0) return;
+            bool queued = !pendingZoom.IsEmpty;
+            Rectangle basis = queued ? pendingZoom : Bounds;
             Point anchor = PointToScreen(e.Location);
             Rectangle area = Screen.FromPoint(anchor).WorkingArea;
             double upper = Math.Min(8, Math.Min(.9 * area.Width / bitmap.Width, .9 * area.Height / bitmap.Height));
-            double lower = Math.Min(upper, Math.Max(.125, Math.Min(1, Dp(48) / (double)Math.Max(bitmap.Width, bitmap.Height))));
-            double current = Width / (double)bitmap.Width;
-            if (steps > 0 && current >= upper || steps < 0 && current <= lower) return;
-            double scale = Math.Max(lower, Math.Min(upper, current * Math.Pow(1.15, steps)));
-            int width = Math.Max(1, (int)Math.Round(bitmap.Width * scale));
-            int height = Math.Max(1, (int)Math.Round(bitmap.Height * scale));
-            int left = anchor.X - (int)Math.Round(e.X * (double)width / Width);
-            int top = anchor.Y - (int)Math.Round(e.Y * (double)height / Height);
-            ResizePin(new Rectangle(Theme.Clamp(left, area.Left, area.Right - width),
-                Theme.Clamp(top, area.Top, area.Bottom - height), width, height));
+            double lower = Math.Min(upper, Math.Max(.125, Math.Min(1, Dp(48) / (double)Math.Max(bitmap.Width,bitmap.Height))));
+            if (wheelScale <= 0) wheelScale = basis.Width / (double)bitmap.Width;
+            if ((e.Delta > 0 && wheelScale >= upper) || (e.Delta < 0 && wheelScale <= lower)) return;
+            double ticks = (double)e.Delta / SystemInformation.MouseWheelScrollDelta;
+            wheelScale = Math.Max(lower, Math.Min(upper, wheelScale * Math.Pow(1.15,ticks)));
+            int width = Math.Max(1,(int)Math.Round(bitmap.Width*wheelScale));
+            int height = Math.Max(1,(int)Math.Round(bitmap.Height*wheelScale));
+            int left = anchor.X - (int)Math.Round((anchor.X-basis.Left) * (double)width / basis.Width);
+            int top = anchor.Y - (int)Math.Round((anchor.Y-basis.Top) * (double)height / basis.Height);
+            pendingZoom = new Rectangle(Theme.Clamp(left,area.Left,area.Right-width),
+                Theme.Clamp(top,area.Top,area.Bottom-height),width,height);
+            if (!queued) BeginInvoke((Action)FlushZoom);
         }
 
         private void ResizeFromCorner(int dx, int dy)
@@ -212,7 +204,7 @@ namespace FrameCutDesktop
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { bitmap.Dispose(); menu.Dispose(); }
+            if (disposing) { surface.Dispose(); bitmap.Dispose(); menu.Dispose(); }
             base.Dispose(disposing);
         }
     }

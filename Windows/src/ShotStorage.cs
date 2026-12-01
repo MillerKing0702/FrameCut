@@ -29,6 +29,9 @@ namespace FrameCutDesktop
         internal string Language { get; private set; }
         internal bool DetectWindows { get; private set; }
         internal bool SmoothCircles { get; private set; }
+        internal int PaletteMask { get; private set; }
+        internal int BrushWidth { get; private set; }
+        internal int MosaicWidth { get; private set; }
         internal int[] Palette { get; private set; }
         private readonly string settingsFile;
         internal readonly string HistoryFolder;
@@ -41,6 +44,8 @@ namespace FrameCutDesktop
             DefaultPictures = Pictures = pictures;
             Language = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? "zh" : "en";
             DetectWindows = true;
+            BrushWidth = 3;
+            MosaicWidth = 36;
             Palette = Enumerable.Repeat(0xffffff, 16).ToArray();
             HistoryFolder = Path.Combine(root, "History");
             settingsFile = Path.Combine(root, "settings.txt");
@@ -54,6 +59,7 @@ namespace FrameCutDesktop
             using (UserFiles.Enter()) {
                 if (!File.Exists(settingsFile)) return;
                 int oldKey = 0;
+                int savedMask = -1;
                 int oldModifiers = 0;
                 bool hasNewCapture = false;
                 foreach (string line in File.ReadAllLines(settingsFile)) {
@@ -90,10 +96,16 @@ namespace FrameCutDesktop
                     }
                     int value;
                     if (!Int32.TryParse(fields[1], out value)) continue;
+                    if (fields[0] == "paletteMask" && value >= 0 && value <= 65535) savedMask = value;
+                    if (fields[0] == "brushWidth") BrushWidth = Theme.Clamp(value,1,64);
+                    if (fields[0] == "mosaicWidth") MosaicWidth = Theme.Clamp(value,4,96);
                     if (fields[0] == "limit") Limit = Theme.Clamp(value, 1, 1000);
                     if (fields[0] == "key") oldKey = value;
                     if (fields[0] == "modifiers") oldModifiers = value;
                 }
+                for (int i = 0; i < Palette.Length; i++)
+                    if (Palette[i] != 0xffffff) PaletteMask |= 1 << i;
+                if (savedMask >= 0) PaletteMask = savedMask;
                 if (!hasNewCapture && oldKey > 0 && oldKey < 256) {
                     var keys = new List<Keys> { (Keys)oldKey };
                     if ((oldModifiers & 1) != 0) keys.Add(Keys.Menu);
@@ -104,19 +116,25 @@ namespace FrameCutDesktop
             }
         }
 
-        internal void SavePalette(int[] palette)
+        internal void SavePalette(int[] palette, int? occupied = null)
         {
-            SaveSettings(Shortcuts, Limit, Pictures, Language, DetectWindows, SmoothCircles, palette);
+            SaveSettings(Shortcuts, Limit, Pictures, Language, DetectWindows, SmoothCircles, palette, occupied ?? PaletteMask);
         }
 
-        internal void SaveSettings(ShortcutMap shortcuts, int limit, string folder, string language, bool smart, bool circles, int[] palette)
+        internal void SaveWidths(int brush, int mosaic)
+        {
+            SaveSettings(Shortcuts, Limit, Pictures, Language, DetectWindows, SmoothCircles, Palette, PaletteMask, brush, mosaic);
+        }
+
+        internal void SaveSettings(ShortcutMap shortcuts, int limit, string folder, string language, bool smart, bool circles, int[] palette, int? occupied = null, int? brush = null, int? mosaic = null)
         {
             using (UserFiles.Enter()) {
                 Directory.CreateDirectory(root);
                 string temp = settingsFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 var settings = new List<string> { "limit=" + limit, "pictures=" + folder, "language=" + language,
                     "smart=" + (smart ? "1" : "0"), "circles=" + (circles ? "1" : "0"),
-                    "palette=" + string.Join(",", palette.Select(c => (c & 0xffffff).ToString("X6"))) };
+                    "paletteMask=" + (occupied ?? PaletteMask), "brushWidth=" + (brush ?? BrushWidth),
+                    "mosaicWidth=" + (mosaic ?? MosaicWidth), "palette=" + string.Join(",", palette.Select(c => (c & 0xffffff).ToString("X6"))) };
                 settings.AddRange(ShortcutMap.Entries.Select(entry => "shortcut." + entry.Action + "=" + shortcuts[entry.Action].Code));
                 try {
                     File.WriteAllLines(temp, settings, Encoding.UTF8);
@@ -129,6 +147,9 @@ namespace FrameCutDesktop
                 DetectWindows = smart;
                 SmoothCircles = circles;
                 Palette = (int[])palette.Clone();
+                PaletteMask = occupied ?? PaletteMask;
+                BrushWidth = brush ?? BrushWidth;
+                MosaicWidth = mosaic ?? MosaicWidth;
                 bool changedLimit = Limit != limit;
                 Limit = limit;
                 if (changedLimit) Trim();

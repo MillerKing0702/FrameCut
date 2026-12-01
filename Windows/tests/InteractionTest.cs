@@ -38,6 +38,71 @@ class InteractionTest {
             }
         }
     }
+    // The sampler runs independently of wheel input; no DwmFlush between input and sampling.
+    static int RapidZoom(){
+        var area=new Rectangle(100,110,920,670);
+        using(var scene=new Form{StartPosition=FormStartPosition.Manual,FormBorderStyle=FormBorderStyle.None,
+            Bounds=area,TopMost=true,BackColor=Color.FromArgb(21,31,42)})
+        using(var image=new Bitmap(250,160)){
+            using(var g=Graphics.FromImage(image)){
+                g.Clear(Color.FromArgb(53,96,140));
+                using(var other=new SolidBrush(Color.FromArgb(70,145,103)))
+                    g.FillRectangle(other,125,0,125,160);
+            }
+            scene.Show();
+            using(var pin=new PinnedShot((Bitmap)image.Clone(),new Rectangle(350,315,250,160),()=>{},()=>{}))
+            using(var stop=new ManualResetEvent(false)){
+                pin.Show();pin.SetSelected(true);Present();
+                Thread.Sleep(250);Present();
+                var anchor=new Point(460,390);
+                int samples=0,bad=0,states=0;
+                Exception failure=null;
+                var sampler=new Thread(delegate(){
+                    try{
+                        Rectangle last=Rectangle.Empty;
+                        while(!stop.WaitOne(0)){
+                            using(var capture=Native.GrabScreen(area)){
+                                var pixels=Pixels(capture);
+                                // Find both red edges on a line through the anchor, and measure the centered bitmap seam.
+                                int row=anchor.Y-area.Y, col=anchor.X-area.X, w=capture.Width;
+                                int l=-1,r=-1,t=-1,b=-1;
+                                for(int x=0;x<w;x++)if((pixels[row*w+x]&0xffffff)==0xe64251){if(l<0)l=x;r=x;}
+                                for(int y=0;y<capture.Height;y++)if((pixels[y*w+col]&0xffffff)==0xe64251){if(t<0)t=y;b=y;}
+                                var rect=Rectangle.FromLTRB(l,t,r+1,b+1);
+                                bool clean=l>0 && t>0 && rect.Width>=100 && rect.Height>=60;
+                                for(int y=6;clean && y<capture.Height;y+=8)for(int x=6;x<w;x+=8){
+                                    bool inside=x>=l+10 && x<=r-10 && y>=t+10 && y<=b-10;
+                                    bool outside=x<l-2 || x>r+2 || y<t-2 || y>b+2;
+                                    int mid=(l+r+1)/2;
+                                    if((!inside&&!outside)||(inside&&Math.Abs(x-mid)<3))continue;
+                                    int expected=outside?0x151f2a:(x<mid?0x35608c:0x469167);
+                                    if((pixels[y*w+x]&0xffffff)!=expected){clean=false;break;}
+                                }
+                                if(!clean)bad++;
+                                if(last!=rect){states++;last=rect;}
+                                samples++;
+                            }
+                        }
+                    }catch(Exception e){failure=e;}
+                });
+                sampler.Start();
+                try {
+                    var clock=Stopwatch.StartNew();
+                    for(int i=0;i<240;i++){
+                        // Mix fractional wheel messages and full detents; reverse every ~80 ms.
+                        int tick=(i%40)<20?1:-1;
+                        Wheel(pin,anchor,tick*(i%10==0?120:24));
+                        double until=(i+1)*1000.0/240;
+                        do{Application.DoEvents();Thread.Yield();}while(clock.Elapsed.TotalMilliseconds<until);
+                    }
+                }finally{stop.Set();sampler.Join();}
+                if(failure!=null)throw failure;
+                Require(samples>=12 && states>=5,"sampled intermediate geometries during rapid reversals");
+                Console.WriteLine("rapid zoom: "+bad+" mixed/stale samples / "+samples+", "+states+" distinct consecutive geometries");
+                return bad;
+            }
+        }
+    }
     static void WaitForScene(Form pin, Rectangle background)
     {
         // Let the OS show/close animations for the fixture finish before the first input.
@@ -105,39 +170,129 @@ class InteractionTest {
     }
     [StructLayout(LayoutKind.Sequential)] struct Rect {public int l,t,r,b;}
     [DllImport("user32.dll")]static extern bool GetWindowRect(IntPtr w,out Rect r);
-    static Color FirstSlot(IntPtr dialog){
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
+    static Point CellCenter(IntPtr dialog,int slot){
         Rect r;GetWindowRect(GetDlgItem(dialog,721),out r);
-        using(var pixel=Native.GrabScreen(new Rectangle(r.l+(r.r-r.l)/16,r.t+(r.b-r.t)/4,1,1)))return pixel.GetPixel(0,0);
+        return new Point(r.l+(2*(slot%8)+1)*(r.r-r.l)/16,r.t+(2*(slot/8)+1)*(r.b-r.t)/4);
     }
+    static void Mix(IntPtr h,Color c){
+        SetWindowText(GetDlgItem(h,706),c.R.ToString());
+        SetWindowText(GetDlgItem(h,707),c.G.ToString());
+        SetWindowText(GetDlgItem(h,708),c.B.ToString());
+    }
+    static void Press(IntPtr button){SendMessage(button,0xf5,IntPtr.Zero,IntPtr.Zero);}
+    static Color reopenedColor(ShotStorage storage,int slot){return ColorTranslator.FromWin32(storage.Palette[slot]);}
     static void Palette(){
         string root=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"FrameCut-color-"+Guid.NewGuid().ToString("N"));
-        var storage=new ShotStorage(root,root);
-        var area=new Rectangle(110,110,600,480);
-        using(var editor=new CaptureOverlay(new Bitmap(area.Width,area.Height),area,storage)){
+        var storage=new ShotStorage(root,root);var saved=new Color[16];
+        using(var editor=new CaptureOverlay(new Bitmap(600,480),new Rectangle(110,110,600,480),storage)){
             editor.Show();Application.DoEvents();
             var menu=(ContextMenuStrip)Field(editor,"brushMenu");
             for(int pass=0;pass<2;pass++){
-                int stage=0;bool done=false;Color slot=Color.Empty;
-                using(var timer=new System.Windows.Forms.Timer{Interval=80}){
+                int stage=0;bool done=false;Exception failure=null;
+                using(var timer=new System.Windows.Forms.Timer{Interval=45}){
                     timer.Tick+=delegate{
                         IntPtr h=GetActiveWindow();
                         if(GetDlgItem(h,712)==IntPtr.Zero)return;
-                        if(pass==0 && stage++==0){
-                            SetWindowText(GetDlgItem(h,706),"42");SetWindowText(GetDlgItem(h,707),"120");SetWindowText(GetDlgItem(h,708),"179");
-                            SendMessage(GetDlgItem(h,712),0xf5,IntPtr.Zero,IntPtr.Zero);return;
-                        }
-                        if(pass==1 && stage++==0)return;Native.DwmFlush();slot=FirstSlot(h);timer.Stop();
-                        SendMessage(GetDlgItem(h,pass==0?1:2),0xf5,IntPtr.Zero,IntPtr.Zero);done=true;
+                        try{
+                            if(stage++==0)return; // allow the mixer to finish its first layout
+                            if(pass==0 && stage<=17){
+                                int slot=((stage-2)*7+1)%16; // start at the second slot, cross both rows
+                                var child=WindowFromPoint(CellCenter(h,slot));
+                                if(!(Control.FromHandle(child) is Button))throw new Exception("Custom swatch is not clickable: "+slot);
+                                Press(child);
+                                Color color=Color.FromArgb(19+slot*9,55+slot*4,237-slot*7);
+                                saved[slot]=color;Mix(h,color);Press(GetDlgItem(h,712));return;
+                            }
+                            if(pass==0 && stage==18){
+                                Press(WindowFromPoint(CellCenter(h,15)));
+                                saved[15]=Color.White;Mix(h,Color.White);Press(GetDlgItem(h,712));return;
+                            }
+                            if(pass==1 && stage<7)return;
+                            if(pass==1 && stage==7){
+                                Native.DwmFlush();
+                                for(int i=0;i<16;i++){
+                                    using(var pixel=Native.GrabScreen(new Rectangle(CellCenter(h,i),new Size(1,1))))
+                                        if(pixel.GetPixel(0,0).ToArgb()!=saved[i].ToArgb())throw new Exception("Reopened visible swatch differs: "+i+" display="+pixel.GetPixel(0,0)+" expected="+saved[i]+" stored="+reopenedColor(storage,i)+" mask="+storage.PaletteMask);
+                                }
+                                Press(WindowFromPoint(CellCenter(h,9)));
+                                Mix(h,Color.Magenta);Press(GetDlgItem(h,712));
+                            }
+                            timer.Stop();Press(GetDlgItem(h,pass==0?1:2));done=true;
+                        }catch(Exception e){failure=e;timer.Stop();Press(GetDlgItem(h,2));done=true;}
                     };
                     timer.Start();menu.Items[4].PerformClick();Until(()=>done);
+                    if(failure!=null)throw failure;
                 }
-                Require(slot.ToArgb()==Color.FromArgb(42,120,179).ToArgb(),"native swatch visible on "+(pass==0?"Add":"reopen")+" "+slot);
             }
-            Require(((Color)Field(editor,"ink")).ToArgb()==Color.FromArgb(42,120,179).ToArgb(),"native picker applied brush");
-            Require(new ShotStorage(root,root).Palette[0]==0xb3782a,"swatch persisted to disk");
+            var reopened=new ShotStorage(root,root);
+            for(int i=0;i<16;i++)
+                if(reopened.Palette[i]!=ColorTranslator.ToWin32(saved[i]))throw new Exception("Wrong saved destination: "+i);
+            Require(reopened.PaletteMask==65535,"all 16 individually selected slots, including white, persist; cancel preserves them");
         }
         System.IO.File.Delete(System.IO.Path.Combine(root,"settings.txt"));
         System.IO.Directory.Delete(root,false);
+    }
+    static void MouseAt(Control c,int msg,int x,int y,int buttons){
+        SendMessage(c.Handle,msg,new IntPtr(buttons),new IntPtr((y<<16)|(x&65535)));
+    }
+    static void Drag(Control c,Point a,Point b){
+        MouseAt(c,0x201,a.X,a.Y,1);MouseAt(c,0x200,b.X,b.Y,1);MouseAt(c,0x202,b.X,b.Y,0);
+    }
+    static void SelectWidth(CaptureOverlay editor, int width){
+        ((Button)Field(editor,"sizeButton")).PerformClick();
+        var menu=(ToolStripDropDown)Field(editor,"sizeMenu");
+        var picker=(StrokeWidthPanel)((ToolStripControlHost)menu.Items[0]).Control;
+        var slider=(TrackBar)Field(picker,"slider");
+        slider.Value=width-1;
+        SendMessage(slider.Handle,0x100,new IntPtr((int)Keys.Right),IntPtr.Zero);
+        SendMessage(slider.Handle,0x101,new IntPtr((int)Keys.Right),IntPtr.Zero);
+        Require(slider.Value==width,"size control updates during adjustment");
+        var sample=(Panel)Field(picker,"sample");
+        using(var preview=new Bitmap(sample.Width,sample.Height)){
+            sample.DrawToBitmap(preview,sample.ClientRectangle);
+            int solid=0;
+            for(int y=0;y<preview.Height;y++){
+                Color a=preview.GetPixel(preview.Width/2,y),b=sample.BackColor;
+                if(Math.Abs(a.R-b.R)+Math.Abs(a.G-b.G)+Math.Abs(a.B-b.B)>28)solid++;
+            }
+            Require(Math.Abs(solid-width)<=1,"preview width "+solid+"px for "+width+"px tool");
+        }
+        menu.Close();Application.DoEvents();
+    }
+    static void StrokeWidths(){
+        string profile=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"FrameCut-width-"+Guid.NewGuid().ToString("N"));
+        var storage=new ShotStorage(profile,profile);
+        var area=new Rectangle(110,110,620,420);
+        using(var shot=new Bitmap(area.Width,area.Height)){
+            using(var pattern=new Bitmap(2,2)){
+                pattern.SetPixel(0,0,Color.White);pattern.SetPixel(1,1,Color.White);
+                pattern.SetPixel(0,1,Color.Black);pattern.SetPixel(1,0,Color.Black);
+                using(var g=Graphics.FromImage(shot))using(var tiles=new System.Drawing.TextureBrush(pattern))g.FillRectangle(tiles,0,0,shot.Width,shot.Height);
+            }
+            using(var editor=new CaptureOverlay((Bitmap)shot.Clone(),area,storage)){
+                editor.Show();Application.DoEvents();Drag(editor,new Point(30,40),new Point(520,320));
+                SelectWidth(editor,17);Drag(editor,new Point(70,100),new Point(230,100));
+                var menu=(ContextMenuStrip)Field(editor,"brushMenu");
+                menu.Items[5].PerformClick();SelectWidth(editor,42);
+                Drag(editor,new Point(70,217),new Point(230,217));
+                editor.Run(Command.SaveCapture);
+                using(var result=editor.Result.Image){
+                    for(int k=0;k<2;k++){
+                        int x=150,center=k==0?100:217,covered=0;
+                        for(int y=center-45;y<=center+45;y++){
+                            Color c=result.GetPixel(x-30,y-40);
+                            if(k==0 ? c.R-c.G>48 : c.R>12 && c.R<243)covered++;
+                        }
+                        int expected=k==0?17:42;
+                        Require(Math.Abs(covered-expected)<=1,"exported "+(k==0?"brush":"mosaic")+" width "+covered+"px");
+                    }
+                }
+            }
+        }
+        var loaded=new ShotStorage(profile,profile);
+        Require(loaded.BrushWidth==17 && loaded.MosaicWidth==42,"independent widths persist after reopening");
+        System.IO.File.Delete(System.IO.Path.Combine(profile,"settings.txt"));System.IO.Directory.Delete(profile,false);
     }
     static void Recognition(){
         using(var form=new WindowHolder{Window=new System.Windows.Window{Left=125,Top=125,Width=660,Height=390,WindowStartupLocation=System.Windows.WindowStartupLocation.Manual,Topmost=true}}){
@@ -176,7 +331,8 @@ class InteractionTest {
         try {
             Palette();
             Recognition();
-            return Zoom() + Corner();
+            StrokeWidths();
+            return Zoom() + Corner() + RapidZoom();
         } catch(Exception e) {
             Console.Error.WriteLine(e.Message);
             return 1;

@@ -35,6 +35,10 @@ namespace FrameCutDesktop
         private readonly FlowLayoutPanel tools;
         private readonly Button brushButton;
         private readonly Button pinButton;
+        private readonly Button sizeButton;
+        private ToolStripDropDown sizeMenu;
+        private int brushWidth, mosaicWidth;
+        private readonly Dictionary<int,TextureBrush> mosaicPatterns = new Dictionary<int,TextureBrush>();
         private readonly ToolTip toolTip;
         private readonly ContextMenuStrip brushMenu;
         private readonly List<InkStroke> strokes = new List<InkStroke>();
@@ -53,6 +57,8 @@ namespace FrameCutDesktop
         internal CaptureOverlay(Bitmap frame, Rectangle screen, ShotStorage storage)
         {
             this.storage = storage;
+            brushWidth = storage.BrushWidth;
+            mosaicWidth = storage.MosaicWidth;
             if (storage.DetectWindows) regions = new WindowRegions(screen, this, delegate {
                 if (gesture == Gesture.None) UpdateHover(PointToClient(Cursor.Position));
             }, frame);
@@ -79,8 +85,10 @@ namespace FrameCutDesktop
                 Font = Theme.Font(10f), Cursor = Cursors.Default
             };
             tools.Controls.Add(Theme.Button(Words.Pick("保存", "Save"), () => Commit(CaptureAction.Save), true));
-            brushButton = Theme.Button(Words.Pick("画笔", "Brush"), () => { mosaic = false; SetDrawing(!drawing); });
+            brushButton = Theme.Button(Words.Pick("画笔", "Brush"), () => { bool enable = !drawing || mosaic; mosaic = false; SetDrawing(enable); });
             tools.Controls.Add(brushButton);
+            sizeButton = Theme.Button(Words.Pick("粗细","Size"), ShowWidthPicker);
+            tools.Controls.Add(sizeButton);
             tools.Controls.Add(Theme.Button(Words.Pick("复制", "Copy"), () => Commit(CaptureAction.Copy)));
             pinButton = Theme.Button("", () => Commit(CaptureAction.Pin));
             pinButton.AutoSize = false;
@@ -145,20 +153,71 @@ namespace FrameCutDesktop
         private void ChooseColor()
         {
             if (IsDisposed || Disposing) return;
-            using (var picker = new ColorDialog { FullOpen = true, AllowFullOpen = true, AnyColor = true,
-                Color = customColor, CustomColors = (int[])storage.Palette.Clone() }) {
+            using (var picker = new CaptureColorDialog(customColor, storage.Palette, storage.PaletteMask)) {
                 if (picker.ShowDialog(this) != DialogResult.OK) return;
                 ink = customColor = picker.Color;
                 mosaic = false;
                 SetDrawing(true);
-                int[] slots = picker.CustomColors;
-                if (System.Linq.Enumerable.SequenceEqual(slots, storage.Palette)) return;
-                try { storage.SavePalette(slots); }
+                int[] slots = picker.HasSlotGrid ? picker.Slots : picker.CustomColors;
+                int occupied = picker.Occupied;
+                if (!picker.HasSlotGrid) for (int i=0; i<slots.Length; i++)
+                    if (slots[i]!=0xffffff) occupied |= 1<<i;
+                if (occupied == storage.PaletteMask && System.Linq.Enumerable.SequenceEqual(slots, storage.Palette)) return;
+                try { storage.SavePalette(slots,occupied); }
                 catch (Exception e) {
                     MessageBox.Show(this, Words.Pick("颜色已选中，但调色板保存失败。", "Color selected, but the palette could not be saved.")
                         + Environment.NewLine + e.Message, "FrameCut");
                 }
             }
+        }
+
+        internal static int MosaicBlockSize(int width)
+        {
+            return width < 16 ? 3 : width < 32 ? 5 : width < 60 ? 9 : 15;
+        }
+
+        private TextureBrush MosaicPattern(int width)
+        {
+            int tile = MosaicBlockSize(width);
+            TextureBrush brush;
+            if (mosaicPatterns.TryGetValue(tile,out brush)) return brush;
+            using (var small = new Bitmap((frame.Width+tile-1)/tile,(frame.Height+tile-1)/tile)) {
+                using (var graphics = Graphics.FromImage(small))
+                using (var attributes = new ImageAttributes()) {
+                    attributes.SetWrapMode(WrapMode.TileFlipXY);
+                    graphics.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                    graphics.PixelOffsetMode = PixelOffsetMode.Half;
+                    graphics.DrawImage(frame, new Rectangle(Point.Empty,small.Size),0,0,frame.Width,frame.Height,
+                        GraphicsUnit.Pixel,attributes);
+                }
+                brush = new TextureBrush(small,WrapMode.Clamp);
+                brush.ScaleTransform((float)frame.Width/small.Width,(float)frame.Height/small.Height);
+                mosaicPatterns.Add(tile,brush);
+                return brush;
+            }
+        }
+
+        private void ShowWidthPicker()
+        {
+            if (selection.IsEmpty || (sizeMenu != null && sizeMenu.Visible)) return;
+            if (sizeMenu != null) sizeMenu.Dispose();
+            SetDrawing(true);
+            bool forMosaic = mosaic;
+            var picker = new StrokeWidthPanel(forMosaic,ink,forMosaic ? mosaicWidth : brushWidth,dpi);
+            var host = new ToolStripControlHost(picker) { AutoSize = false, Size = picker.Size,
+                Padding = Padding.Empty, Margin = Padding.Empty };
+            var menu = new ToolStripDropDown { Padding = Padding.Empty };
+            menu.Items.Add(host);
+            sizeMenu = menu;
+            menu.Closed += delegate {
+                if (forMosaic) mosaicWidth = picker.WidthInPixels;
+                else brushWidth = picker.WidthInPixels;
+                if (storage.BrushWidth != brushWidth || storage.MosaicWidth != mosaicWidth) {
+                    try { storage.SaveWidths(brushWidth,mosaicWidth); }
+                    catch (Exception ex) { MessageBox.Show(this,ex.Message,"FrameCut"); }
+                }
+            };
+            menu.Show(sizeButton,new Point(0,sizeButton.Height));
         }
 
         private void AddColor(string name, Color color)
@@ -270,7 +329,7 @@ namespace FrameCutDesktop
             dragged = false;
             if (drawing) {
                 if (!selection.Contains(e.Location)) return;
-                liveInk = new InkStroke(ink, Dp(3), start, mosaic ? frame : null, Dp(12));
+                liveInk = new InkStroke(ink, mosaic ? mosaicWidth : brushWidth, start, mosaic ? MosaicPattern(mosaicWidth) : null);
                 gesture = Gesture.Draw;
             } else {
                 edges = HitEdges(start);
@@ -281,7 +340,7 @@ namespace FrameCutDesktop
             Capture = true;
             tools.Visible = false;
             InvalidateBorder();
-            if (liveInk != null) InvalidateInk(Rectangle.Inflate(new Rectangle(start, new Size(1, 1)), Dp(mosaic ? 26 : 4), Dp(mosaic ? 26 : 4)));
+            if (liveInk != null) InvalidateInk(Rectangle.Inflate(new Rectangle(start, new Size(1, 1)), liveInk.Margin, liveInk.Margin));
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -484,7 +543,7 @@ namespace FrameCutDesktop
 
         internal bool CanRun(Command action)
         {
-            if (brushMenu.Visible) return false;
+            if (brushMenu.Visible || (sizeMenu != null && sizeMenu.Visible)) return false;
             if (action == Command.CancelCapture) return true;
             return !selection.IsEmpty && gesture == Gesture.None &&
                 (action == Command.SaveCapture || action == Command.CopyCapture || action == Command.PinCapture ||
@@ -508,6 +567,8 @@ namespace FrameCutDesktop
             if (disposing) {
                 if (hintFont != null) hintFont.Dispose();
                 if (regions != null) regions.Dispose();
+                if (sizeMenu != null) sizeMenu.Dispose();
+                foreach (var pattern in mosaicPatterns.Values) pattern.Dispose();
                 frame.Dispose();
                 toolTip.Dispose();
                 foreach (ToolStripItem item in brushMenu.Items)
@@ -522,41 +583,21 @@ namespace FrameCutDesktop
             private readonly List<Point> points = new List<Point>();
             private readonly Color color;
             private readonly float width;
-            private readonly Bitmap mosaicSource;
-            private readonly int tile;
-            private readonly Dictionary<Point,Color> blocks = new Dictionary<Point,Color>();
+            private readonly TextureBrush mosaicPattern;
+            internal int Margin { get { return (int)Math.Ceiling(width/2)+2; } }
             private Rectangle ellipse;
             private Point settled;
             private long movedAt;
             private static long Now { get { return System.Diagnostics.Stopwatch.GetTimestamp(); } }
 
-            internal InkStroke(Color color, float width, Point start, Bitmap mosaicSource, int tile)
+            internal InkStroke(Color color, float width, Point start, TextureBrush mosaicPattern)
             {
                 this.color = color;
                 this.width = width;
-                this.mosaicSource = mosaicSource;
-                this.tile = tile;
+                this.mosaicPattern = mosaicPattern;
                 points.Add(start);
                 settled = start;
                 movedAt = Now;
-                if (mosaicSource != null) Stamp(start);
-            }
-
-            private void Stamp(Point point)
-            {
-                int col = point.X / tile, row = point.Y / tile;
-                for (int y = Math.Max(0, row - 1); y <= row + 1; y++)
-                    for (int x = Math.Max(0, col - 1); x <= col + 1; x++) {
-                        Point key = new Point(x * tile, y * tile);
-                        if (key.X >= mosaicSource.Width || key.Y >= mosaicSource.Height || blocks.ContainsKey(key)) continue;
-                        int r = 0, g = 0, b = 0;
-                        for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) {
-                            Color sample = mosaicSource.GetPixel(Math.Min(key.X + (2*i+1)*tile/6, mosaicSource.Width-1),
-                                Math.Min(key.Y + (2*j+1)*tile/6, mosaicSource.Height-1));
-                            r += sample.R; g += sample.G; b += sample.B;
-                        }
-                        blocks.Add(key, Color.FromArgb(r/9, g/9, b/9));
-                    }
             }
 
             internal Rectangle Add(Point p)
@@ -565,20 +606,14 @@ namespace FrameCutDesktop
                 if (last == p) return Rectangle.Empty;
                 points.Add(p);
                 if (Math.Abs(p.X-settled.X) + Math.Abs(p.Y-settled.Y) > width) { movedAt = Now; settled = p; }
-                int margin = (int)Math.Ceiling(width / 2) + 2;
-                if (mosaicSource != null) {
-                    int steps = Math.Max(Math.Abs(p.X-last.X), Math.Abs(p.Y-last.Y)) / Math.Max(1,tile/2) + 1;
-                    for (int k = 1; k <= steps; k++)
-                        Stamp(new Point(last.X+(p.X-last.X)*k/steps, last.Y+(p.Y-last.Y)*k/steps));
-                    margin = tile * 2;
-                }
+                int margin = Margin;
                 return Rectangle.FromLTRB(Math.Min(last.X, p.X) - margin, Math.Min(last.Y, p.Y) - margin,
                     Math.Max(last.X, p.X) + margin + 1, Math.Max(last.Y, p.Y) + margin + 1);
             }
 
             internal bool FinishEllipse()
             {
-                if (mosaicSource != null || points.Count < 12 ||
+                if (mosaicPattern != null || points.Count < 12 ||
                     (Now - movedAt) < System.Diagnostics.Stopwatch.Frequency * .32) return false;
                 int l = points[0].X, r = l, t = points[0].Y, b = t;
                 foreach (Point p in points) { l = Math.Min(l,p.X); r = Math.Max(r,p.X); t = Math.Min(t,p.Y); b = Math.Max(b,p.Y); }
@@ -600,28 +635,21 @@ namespace FrameCutDesktop
 
             internal void Render(Graphics g)
             {
-                if (mosaicSource != null) {
-                    RectangleF clip = g.VisibleClipBounds;
-                    foreach (var block in blocks) {
-                        Rectangle cell = new Rectangle(block.Key.X, block.Key.Y,tile,tile);
-                        if (clip.IntersectsWith(cell)) using (var brush = new SolidBrush(block.Value))
-                            g.FillRectangle(brush, cell);
-                    }
-                    return;
-                }
+                if (mosaicPattern != null) g.InterpolationMode = InterpolationMode.NearestNeighbor;
                 if (!ellipse.IsEmpty) {
                     using (var pen = new Pen(color,width)) g.DrawEllipse(pen,ellipse);
                     return;
                 }
                 if (points.Count == 1) {
-                    using (var brush = new SolidBrush(color)) {
-                        Point p = points[0];
-                        g.FillEllipse(brush, p.X - width / 2, p.Y - width / 2, width, width);
-                    }
+                    Point p = points[0];
+                    var dot = new RectangleF(p.X-width/2,p.Y-width/2,width,width);
+                    if (mosaicPattern != null) g.FillEllipse(mosaicPattern,dot);
+                    else using (var brush = new SolidBrush(color)) g.FillEllipse(brush,dot);
                     return;
                 }
-                using (var pen = new Pen(color, width) {
-                    StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round }) {
+                using (var pen = mosaicPattern == null ? new Pen(color,width) : new Pen(mosaicPattern,width)) {
+                    pen.StartCap = pen.EndCap = LineCap.Round;
+                    pen.LineJoin = LineJoin.Round;
                     g.DrawLines(pen, points.ToArray());
                 }
             }
