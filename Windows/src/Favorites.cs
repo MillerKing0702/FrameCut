@@ -89,11 +89,13 @@ namespace FrameCutDesktop
         }
 
         private static string Row(Favorite item) {
-            return ((int)item.Kind)+"\t"+Convert.ToBase64String(Encoding.UTF8.GetBytes(item.Value));
+            // A space marks a deliberately saved literal data URI. Older readers ignore it when decoding Base64.
+            string literal=item.Kind==FavoriteKind.Text && FavoriteImages.IsDataImage(item.Value) ? " " : "";
+            return ((int)item.Kind)+"\t"+literal+Convert.ToBase64String(Encoding.UTF8.GetBytes(item.Value));
         }
 
         private static string ImageText(string row) {
-            if(!row.StartsWith("2\t",StringComparison.Ordinal))return null;
+            if(!row.StartsWith("2\t",StringComparison.Ordinal)||row.StartsWith("2\t ",StringComparison.Ordinal))return null;
             try{
                 string text=Encoding.UTF8.GetString(Convert.FromBase64String(row.Substring(2)));
                 return FavoriteImages.IsDataImage(text)?text:null;

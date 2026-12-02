@@ -8,6 +8,10 @@ import java.io.InputStream;
 import java.security.MessageDigest;
 public final class ShareSink extends Activity {
     public void onCreate(Bundle state){super.onCreate(state);TextView result=new TextView(this);setContentView(result);
+        if(getIntent().getBooleanExtra("solidBackground",false)){result.setBackgroundColor(0xff76cbc0);return;}
+        if("text/plain".equals(getIntent().getType())){
+            result.setText("RECEIVED TEXT\n"+getIntent().getStringExtra(Intent.EXTRA_TEXT));return;
+        }
         new Thread(()->{String report;
             try{Uri uri=getIntent().getParcelableExtra(Intent.EXTRA_STREAM);if(uri==null||!"content".equals(uri.getScheme()))throw new Exception("URI missing");
                 MessageDigest digest=MessageDigest.getInstance("SHA-256");int n,count=0;byte[] buf=new byte[32768];

@@ -184,6 +184,18 @@ internal static class ShelfTest
             Check(received==file && File.Exists(file),"drag-out sends the original path to a different drop target");
             accepts=false;received=null;Drag(start,target);
             Check(received==null && favorites.List().Any(f=>f.Value==file),"rejected drop leaves the favorite and original intact");
+            var tabs=(GlassSwitch)Field(panel,"tabs");tabs.Choose(2);Pump(60);
+            ((Button)Field(panel,"write")).PerformClick();
+            var note=(TextNoteWindow)Field(panel,"note");note.Location=new Point(400,220);Pump(70);
+            var composer=note.Composer;var input=(TextBox)Field(composer,"input");
+            input.Text="One 一帧\r\nTwo 🌱";
+            var dragButton=LibraryTest.AllButtons(composer).Single(b=>b.Text==Words.Pick("拖出文字","Drag text"));
+            Point gripPoint=dragButton.PointToScreen(new Point(dragButton.Width/2,dragButton.Height/2));
+            accepts=true;received=null;Drag(gripPoint,target);
+            Check(received==input.Text,"draft drags directly into another window without saving");
+            accepts=false;received=null;Drag(gripPoint,target);
+            Check(received==null && input.Text=="One 一帧\r\nTwo 🌱","rejected text drag keeps the draft");
+            note.Close();panel.Show();tabs.Choose(0);Pump(50);
             DropOnBottom(panel,list,"actual OLE shelf text");
             // Browser-style transfer: the source offers only a Unicode data URI, then the same item is dragged back out.
             using(var icon=new Bitmap(33,23))using(var bytes=new MemoryStream()){

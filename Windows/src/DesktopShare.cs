@@ -22,6 +22,7 @@ namespace FrameCutDesktop
         private DataTransferManager manager;
         private IntPtr owner;
         private IStorageItem[] files;
+        private string text;
 
         private static Task<StorageFile> GetFile(string path)
         {
@@ -42,6 +43,16 @@ namespace FrameCutDesktop
             }
             if (items.Count == 0) throw new IOException(Words.Pick("所选截图已被清理。", "The selected screenshots are no longer available."));
             if (form.IsDisposed || !form.Visible) return;
+            ShowPackage(form,items.ToArray(),null);
+        }
+
+        internal void ShowText(Form form,string value)
+        {
+            if (!string.IsNullOrWhiteSpace(value)) ShowPackage(form,null,value);
+        }
+
+        private void ShowPackage(Form form,IStorageItem[] items,string value)
+        {
             var interop = (ShareInterop)WindowsRuntimeMarshal.GetActivationFactory(typeof(DataTransferManager));
             IntPtr handle = form.Handle;
             if (manager == null || owner != handle) {
@@ -50,26 +61,29 @@ namespace FrameCutDesktop
                 IntPtr pointer = interop.GetForWindow(handle, ref iid);
                 try { manager = (DataTransferManager)Marshal.GetObjectForIUnknown(pointer); }
                 finally { Marshal.Release(pointer); }
-                manager.DataRequested += SupplyFiles;
+                manager.DataRequested += SupplyData;
                 owner = handle;
             }
-            files = items.ToArray();
+            files = items;
+            text = value;
             interop.ShowShareUIForWindow(handle);
         }
 
-        private void SupplyFiles(DataTransferManager sender, DataRequestedEventArgs args)
+        private void SupplyData(DataTransferManager sender, DataRequestedEventArgs args)
         {
-            if (files == null) return;
+            if (files == null && text == null) return;
             args.Request.Data.Properties.Title = Words.Pick("一帧截图", "FrameCut");
-            args.Request.Data.SetStorageItems(files, true);
+            if (text != null) args.Request.Data.SetText(text);
+            else args.Request.Data.SetStorageItems(files, true);
             args.Request.Data.RequestedOperation = DataPackageOperation.Copy;
         }
 
         public void Dispose()
         {
-            if (manager != null) manager.DataRequested -= SupplyFiles;
+            if (manager != null) manager.DataRequested -= SupplyData;
             manager = null;
             files = null;
+            text = null;
             owner = IntPtr.Zero;
         }
     }

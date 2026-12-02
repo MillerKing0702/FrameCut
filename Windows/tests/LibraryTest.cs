@@ -91,6 +91,62 @@ internal static class LibraryTest
             var picks=Field<ShelfList>(panel,"favorites");picks.Items[0].Selected=true;Pump(60);
             Check(Field<TextBox>(Field<FavoritePreview>(panel,"preview"),"body").Text==FavoritePreview.WindowsLines(original),"shelf inline preview preserves full text");
             Picture(panel,"shelf");
+            var shelfTabs=Field<GlassSwitch>(panel,"tabs");
+            shelfTabs.Choose(2);Pump(30);
+            Field<Button>(panel,"write").PerformClick();Pump(35);
+            var note=Field<TextNoteWindow>(panel,"note");var composer=note.Composer;
+            var input=Field<TextBox>(composer,"input");
+            var saveText=AllButtons(composer).Single(b=>b.Text==Words.Pick("收藏","Favorite"));
+            input.Text="  \r\n";Check(composer.Visible&&!saveText.Enabled,"empty text actions remain disabled");
+            string draft="  Hello 一帧 🌿\r\n  Second line  ";
+            input.Text=draft;shelfTabs.Choose(1);shelfTabs.Choose(2);Pump(30);
+            Check(input.Text==draft&&saveText.Enabled,"switching tabs preserves the exact draft");
+            saveText.PerformClick();saveText.PerformClick();
+            var stored=storage.Favorites.List().Single(f=>f.Value==draft);
+            Check(stored.Kind==FavoriteKind.Text&&stored.DragData().GetText(TextDataFormat.UnicodeText)==draft,"repeated save keeps one full Unicode text favorite and drag payload");
+            var oldCursor=Cursor.Position;
+            using(var backdrop=new Form{FormBorderStyle=FormBorderStyle.None,ShowInTaskbar=false,TopMost=true,StartPosition=FormStartPosition.Manual,Bounds=new Rectangle(100,100,800,490),BackColor=Color.FromArgb(118,203,192)}){
+                backdrop.Show();note.Location=new Point(180,170);note.BringToFront();note.Activate();Pump(140);
+                var noteArea=note.Bounds;var textArea=composer.TextBounds;Cursor.Position=new Point(noteArea.Right+5,noteArea.Bottom+5);
+                typeof(FrameCutApp).GetMethod("CaptureNow",Private).Invoke(app,null);Pump(45);
+                var capture=Field<CaptureOverlay>(app,"editor");var image=Field<Bitmap>(capture,"frame");
+                var origin=Screen.FromPoint(Cursor.Position).Bounds.Location;
+                int letters=0,chrome=0;
+                for(int y=noteArea.Top;y<noteArea.Bottom;y++)for(int x=noteArea.Left;x<noteArea.Right;x++){
+                    Color c=image.GetPixel(x-origin.X,y-origin.Y);
+                    if(Math.Abs(c.R-118)+Math.Abs(c.G-203)+Math.Abs(c.B-192)<8)continue;
+                    if(textArea.Contains(x,y)&&c.G<200&&c.R<=118&&c.B<=192)letters++;
+                    else chrome++;
+                }
+                Check(letters>60&&letters<noteArea.Width*10&&chrome<5,"frozen capture contains glyphs over the desktop with no editor chrome ("+letters+", "+chrome+")");
+                var crop=new Rectangle(noteArea.X-origin.X,noteArea.Y-origin.Y,noteArea.Width,noteArea.Height);
+                using(var expected=image.Clone(crop,PixelFormat.Format24bppRgb)){
+                    typeof(CaptureOverlay).GetField("selection",Private).SetValue(capture,crop);
+                    capture.Run(Command.SaveCapture);Pump(100);
+                    using(var saved=new Bitmap(storage.List().First().Path)){
+                        Check(expected.Size==saved.Size,"saved text screenshot has exact crop size");
+                        for(int y=0;y<saved.Height;y++)for(int x=0;x<saved.Width;x++)
+                            if(expected.GetPixel(x,y)!=saved.GetPixel(x,y))throw new Exception("Text screenshot changed during export");
+                    }
+                }
+                Check(note.Visible&&input.Text==draft&&note.Bounds==noteArea,"saving screenshot restores the same floating note");
+            }
+            Cursor.Position=oldCursor;
+            storage.SaveSettings(storage.Shortcuts,storage.Limit,dir,"zh",true,false,storage.Palette,bubble:false,shelfEnabled:false);
+            client.Disable();Pump(40);
+            Check(note.Visible&&!panel.Visible&&!bubble.Visible,"disabling the shelf leaves the existing note on screen");
+            typeof(FrameCutApp).GetMethod("CaptureNow",Private).Invoke(app,null);Pump(40);
+            Field<CaptureOverlay>(app,"editor").Close();Pump(70);
+            Check(note.Visible&&input.Text==draft,"cancelling capture retains note with shelf disabled");
+            storage.SaveSettings(storage.Shortcuts,storage.Limit,dir,"zh",true,false,storage.Palette,bubble:true,shelfEnabled:true);
+            client.Send(ShelfCommand.Sync);Pump(40);
+            SendMessage(note.Handle,0x0112,(IntPtr)0xf060,IntPtr.Zero);Pump(30);
+            Check(note.IsDisposed&&storage.Favorites.List().Any(f=>f.Same(stored)),"explicit close removes only the floating draft");
+            panel.Show();Field<Button>(panel,"write").PerformClick();var nextNote=Field<TextNoteWindow>(panel,"note");
+            SendMessage(nextNote.Handle,0x100,(IntPtr)Keys.Escape,IntPtr.Zero);
+            if(!nextNote.IsDisposed){Message esc=Message.Create(nextNote.Handle,0x100,(IntPtr)Keys.Escape,IntPtr.Zero);nextNote.PreProcessMessage(ref esc);}
+            Check(nextNote.IsDisposed,"Escape closes the focused floating note");
+            storage.Favorites.Change(new[]{stored},false);panel.Show();shelfTabs.Choose(0);
             typeof(FrameCutApp).GetMethod("CaptureNow",Private).Invoke(app,null);Pump(40);
             Check(!bubble.Visible&&!panel.Visible,"capture hides both shelf surfaces");
             Field<CaptureOverlay>(app,"editor").Close();Pump(130);
@@ -114,7 +170,7 @@ internal static class LibraryTest
         foreach(string folder in Directory.GetDirectories(dir,"*",SearchOption.AllDirectories).OrderByDescending(x=>x.Length))Directory.Delete(folder,false);
         Directory.Delete(dir,false);
     }
-    private static System.Collections.Generic.IEnumerable<Button> AllButtons(Control root){
+    internal static System.Collections.Generic.IEnumerable<Button> AllButtons(Control root){
         foreach(Control c in root.Controls){if(c is Button)yield return (Button)c;foreach(var b in AllButtons(c))yield return b;}
     }
 }

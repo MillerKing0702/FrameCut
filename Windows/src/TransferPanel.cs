@@ -10,7 +10,11 @@ namespace FrameCutDesktop
     {
         private readonly ShotStorage storage;
         private readonly Action<SavedShot> pinHistory;
-        private readonly GlassSwitch tabs=new GlassSwitch(Words.Pick("收藏夹","Favorites"),Words.Pick("历史记录","History"));
+        private readonly GlassSwitch tabs=new GlassSwitch(Words.Pick("收藏夹","Favorites"),Words.Pick("历史记录","History"),Words.Pick("工具","Tools"));
+        private Button write;
+        private TextNoteWindow note;
+        internal event Action NoteClosed;
+        internal bool HasNote{get{return note!=null&&!note.IsDisposed;}}
         private readonly Panel content=new Panel{Dock=DockStyle.Fill,BackColor=Glass.Sheet};
         private readonly Label empty=Glass.Label("",12);
         private readonly ShelfList favorites = NewList(), history = NewList();
@@ -178,6 +182,20 @@ namespace FrameCutDesktop
         internal void RefreshItems()
         {
             if(targets==null)return;
+            if(tabs.Index==2){
+                if(write==null){
+                    write=Glass.Button(Words.Pick("写文字","Write text"),OpenNote,true);
+                    write.Location=new Point(8,8);content.Controls.Add(write);
+                }
+                status.Text="";
+                write.Show();write.BringToFront();
+                favorites.Hide();history.Hide();preview.Hide();empty.Hide();
+                add.Hide();remove.Hide();pin.Hide();makeGif.Hide();targets.Hide();
+                shownTarget=null;
+                return;
+            }
+            if(write!=null)write.Hide();
+            add.Show();
             var list=Current;
             Favorite before=Selected;
             list.ResetPreviews();list.BeginUpdate();
@@ -206,7 +224,7 @@ namespace FrameCutDesktop
 
         private void RefreshTargets()
         {
-            if(targets==null || status==null)return;
+            if(targets==null || status==null || tabs.Index==2)return;
             var item=Selected;
             remove.Enabled=item!=null;pin.Enabled=item!=null;
             string ext=item!=null&&item.Kind==FavoriteKind.File?Path.GetExtension(item.Value).ToLowerInvariant():"";
@@ -236,7 +254,19 @@ namespace FrameCutDesktop
             });
         }
 
-        internal bool InDrag {get{return dragging!=null;}}
+        private void OpenNote(){
+            if(note==null || note.IsDisposed){
+                note=new TextNoteWindow(storage.Favorites,Icon);
+                note.FormClosed+=delegate{if(NoteClosed!=null)NoteClosed();};
+                var area=Screen.FromControl(this).WorkingArea;
+                int x=Right+note.Width<=area.Right?Right+4:Left-note.Width-4;
+                note.Location=new Point(Theme.Clamp(x,area.Left,area.Right-note.Width),Theme.Clamp(Top,area.Top,area.Bottom-note.Height));
+            }
+            Hide();
+            note.Show();note.BringToFront();note.Activate();note.Composer.FocusInput();
+        }
+        internal void CaptureText(bool capture){if(note!=null&&!note.IsDisposed)note.CaptureMode(capture);}
+        internal bool InDrag {get{return dragging!=null||note!=null&&!note.IsDisposed&&note.Dragging;}}
         private void OpenAfterDrop(OpenTarget target) {
             Favorite expected=dragging;
             BeginInvoke((Action)(()=>Guard(()=>OpenExisting(expected,target))));
@@ -251,6 +281,6 @@ namespace FrameCutDesktop
         {
             try{action();}catch(Exception e){status.Text=e.Message;}
         }
-        protected override void Dispose(bool disposing){if(disposing)addMenu.Dispose();base.Dispose(disposing);}
+        protected override void Dispose(bool disposing){if(disposing){addMenu.Dispose();if(note!=null)note.Dispose();}base.Dispose(disposing);}
     }
 }

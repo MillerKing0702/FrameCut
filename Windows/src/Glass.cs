@@ -121,25 +121,26 @@ namespace FrameCutDesktop
 
     internal sealed class GlassSwitch : Panel
     {
-        private readonly GlassButton[] buttons=new GlassButton[2];
+        private readonly GlassButton[] buttons;
         internal event Action<int> Changed;
         internal int Index {get;private set;}
-        internal GlassSwitch(string first,string second){
-            Size=new Size(224,39);BackColor=Color.Transparent;DoubleBuffered=true;
-            for(int i=0;i<2;i++){
-                int index=i;buttons[i]=new GlassButton{Text=i==0?first:second,Segment=true,Selected=i==0,AutoSize=false,
+        internal GlassSwitch(params string[] labels){
+            buttons=new GlassButton[labels.Length];
+            Size=new Size(labels.Length==2?224:252,39);BackColor=Color.Transparent;DoubleBuffered=true;
+            for(int i=0;i<labels.Length;i++){
+                int index=i;buttons[i]=new GlassButton{Text=labels[i],Segment=true,Selected=i==0,AutoSize=false,
                     TabIndex=i,AccessibleRole=AccessibleRole.PageTab,Padding=Padding.Empty,Margin=Padding.Empty};
                 buttons[i].Click+=delegate{Choose(index);};Controls.Add(buttons[i]);
             }
         }
         internal void Choose(int index){
             if(index==Index)return;Index=index;
-            for(int i=0;i<2;i++){buttons[i].Selected=i==index;buttons[i].Invalidate();}
+            for(int i=0;i<buttons.Length;i++){buttons[i].Selected=i==index;buttons[i].Invalidate();}
             if(Changed!=null)Changed(index);
         }
-        protected override void OnLayout(LayoutEventArgs e){base.OnLayout(e);if(buttons==null||buttons[1]==null)return;
-            int pad=Glass.Px(this,3),w=(Width-2*pad)/2;
-            for(int i=0;i<2;i++)buttons[i].SetBounds(pad+i*w,pad,w,Height-2*pad);
+        protected override void OnLayout(LayoutEventArgs e){base.OnLayout(e);if(buttons==null||buttons[buttons.Length-1]==null)return;
+            int pad=Glass.Px(this,3),w=(Width-2*pad)/buttons.Length;
+            for(int i=0;i<buttons.Length;i++)buttons[i].SetBounds(pad+i*w,pad,w,Height-2*pad);
         }
         protected override void OnPaint(PaintEventArgs e){base.OnPaint(e);e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;Glass.Under(e.Graphics,this);
             Glass.SegmentTrack(e.Graphics,new RectangleF(0,0,Width-1,Height-1),Glass.Px(this,12));}

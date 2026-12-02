@@ -75,6 +75,7 @@ final class PinWindow extends View {
     }
 
     private float opacity=1;private boolean through;
+    boolean isThrough(){return through;}
     void cycleAlpha(){opacity=opacity==1?.75f:opacity==.75f?.5f:opacity==.5f?.3f:1;position.alpha=through?Math.min(position.alpha,opacity):opacity;windows.updateViewLayout(this,position);}
     void passThrough(boolean enable,int count){through=enable;if(enable)position.flags|=WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         else position.flags&=~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;

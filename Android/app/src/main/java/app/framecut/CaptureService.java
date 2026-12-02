@@ -59,6 +59,7 @@ public final class CaptureService extends Service {
     static final String RESTORE_FLOATING = "app.framecut.RESTORE_FLOATING";
     private static final String EDIT_URI="app.framecut.EDIT_URI", TOOL="app.framecut.TOOL", PIN_URI="app.framecut.PIN_URI", STOP_RECORD="app.framecut.STOP_RECORD";
     private MobileShelf shelf;
+    private FloatingTextNote textNote;
     private LinearLayout dropRail;
     private Library.Item draggingItem;
     private WindowManager.LayoutParams shelfParams;
@@ -264,6 +265,7 @@ public final class CaptureService extends Service {
     private void suspendForLock() {
         main.removeCallbacks(resumeScreen);
         screenBlocked = true;closeShelf();stopRegion();mode="snap";
+        if(textNote!=null)textNote.blocked(true);
         if (!CapturePermissions.allowsBackground(this)) {
             shutDown();
             return;
@@ -577,8 +579,8 @@ public final class CaptureService extends Service {
         opening = true;
         removeBubble();
         setPinsVisible(false);
-        // Let the compositor remove all of our floating windows before capturing.
-        main.postDelayed(requestFrame, 70);
+        if(textNote!=null)textNote.captureMode(true);
+        main.postDelayed(requestFrame,textNote!=null?textNote.settleDelay():70);
     }
 
     private boolean shelfEnabled(){return Library.prefs(this).getBoolean("shelf",true);}
@@ -603,6 +605,19 @@ public final class CaptureService extends Service {
             public void close(){closeShelf();}
             public boolean drag(View source,Library.Item item){return dragFromShelf(source,item);}
             public void tool(String name){performTool(name);}
+            public boolean available(String name){
+                switch (name) {
+                    case "repeat":
+                        Rect full = screenBounds();
+                        return previousRegion(full.width(), full.height()) != null;
+                    case "interactive":
+                        for (PinWindow pin : pins) if (pin.isThrough()) return true;
+                        return false;
+                    case "unpin": return selectedPinCount() > 0;
+                    case "hide": case "opacity": case "through": case "unpinAll": return !pins.isEmpty();
+                    default: return true;
+                }
+            }
             public void move(float dx,float dy,boolean save){
                 if(shelf==null)return;shelfParams.x+=Math.round(dx);shelfParams.y+=Math.round(dy);fitShelf();
                 if(save){Rect a=overlayWorkspace();positions().edit().putFloat("panelX",(shelfParams.x-a.left)/(float)Math.max(1,a.width()-shelfParams.width))
@@ -658,6 +673,11 @@ public final class CaptureService extends Service {
         closeShelf();dismissMenu();
         switch(name){
             case "shelf":openShelf();return;
+            case "write":
+                if(opening||editor!=null||startingRecord||recorder!=null)return;
+                if(textNote!=null){textNote.focus(true);return;}
+                openTextNote(true);
+                return;
             case "add":Library.launch(this,new Intent(this,LibraryActivity.class).putExtra("page","add"));return;
             case "hide":pinsHidden=!pinsHidden;setPinsVisible(true);return;
             case "interactive":for(PinWindow pin:pins)pin.passThrough(false,pins.size());return;
@@ -677,18 +697,27 @@ public final class CaptureService extends Service {
             main.post(()->{if(!running||screenBlocked||!canShowOnScreen()){image.recycle();return;}pinsHidden=false;closeShelf();pin(image);restoreFloating();});
         }catch(Exception|OutOfMemoryError e){main.post(()->toast(L.pick("无法读取此图片，请检查原图和权限","Cannot read image. Check the original and access permissions.")));}});
     }
+    private Rect previousRegion(int width, int height) {
+        SharedPreferences p = Library.prefs(this);
+        Rect r = Rect.unflattenFromString(p.getString("lastRect",""));
+        if (r == null || r.isEmpty() || p.getInt("lastW",0) != width || p.getInt("lastH",0) != height
+                || !new Rect(0, 0, width, height).contains(r)) return null;
+        return r;
+    }
+
     private boolean repeat(Bitmap frame){
-        SharedPreferences p=Library.prefs(this);Rect r=Rect.unflattenFromString(p.getString("lastRect",""));
-        if(r==null||p.getInt("lastW",0)!=frame.getWidth()||p.getInt("lastH",0)!=frame.getHeight()||!new Rect(0,0,frame.getWidth(),frame.getHeight()).contains(r)){
+        Rect r = previousRegion(frame.getWidth(), frame.getHeight());
+        if(r==null){
             mode="snap";toast(L.pick("请先重新框选一次","Select a new area first"));return false;}
         Bitmap b=Bitmap.createBitmap(frame,r.left,r.top,r.width(),r.height());if(b!=frame)frame.recycle();mode="snap";
-        String out=p.getString("lastOut","ALBUM");Shots.IO.execute(()->{try{
+        String out=Library.prefs(this).getString("lastOut","ALBUM");Shots.IO.execute(()->{try{
             File shot=Shots.save(this,b);if("ALBUM".equals(out))Shots.exportToAlbum(this,shot);
             main.post(()->{if(running&&!screenBlocked){if("PIN".equals(out)){pin(b,r);}else{if("CLIPBOARD".equals(out))Shots.copy(this,shot);b.recycle();}
                 restoreFloating();}else b.recycle();Shots.announce(this);toast(L.pick("已重截原区域","Captured the same area"));});
         }catch(Exception e){b.recycle();main.post(()->{toast(L.pick("重截保存失败","Recapture failed"));restoreFloating();});}});return true;
     }
     private void startRegion(Rect crop,boolean gif){
+        if(textNote!=null)textNote.recording();
         Rect full=screenBounds();startingRecord=true;removeEditor();removeBubble();setPinsVisible(false);mode="snap";
         main.postDelayed(()->{
             if(!startingRecord||!running||screenBlocked||frames==null){startingRecord=false;restoreFloating();return;}
@@ -791,8 +820,19 @@ public final class CaptureService extends Service {
         if (bubbleMenu != null) bubbleMenu.dismiss();
     }
 
+    private void openTextNote(boolean startEditing) {
+        try{
+            textNote=new FloatingTextNote(overlayContext,windows,layout(1,1,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL|WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH),
+                this::overlayWorkspace,()->{if(textNote!=null){textNote.close(true);textNote=null;}},startEditing);
+        }catch(WindowManager.BadTokenException|SecurityException e){
+            if(startEditing)toast(L.pick("请检查悬浮窗权限","Check overlay permission"));
+        }
+    }
     private void restoreFloating() {
         if (!running || screenBlocked || editor != null || opening || startingRecord || recorder!=null) return;
+        if(textNote==null && getSharedPreferences("text-note",MODE_PRIVATE).getBoolean("open",false))openTextNote(false);
+        if(textNote!=null){textNote.captureMode(false);textNote.blocked(false);}
         setPinsVisible(true);
         showBubble();
     }
@@ -841,6 +881,7 @@ public final class CaptureService extends Service {
             pin.setOnClickListener(view -> {
                 pin.toggleSelection();
                 refreshBubbleLabel();
+                if (shelf != null) shelf.refreshTools();
             });
             pin.setNumber(pins.size() + 1);
             pin.setVisibility(View.INVISIBLE);
@@ -1017,6 +1058,7 @@ public final class CaptureService extends Service {
         super.onConfigurationChanged(configuration);
         dismissMenu();closeShelf();stopRegion();if(editor!=null)closeEditor();
         for (PinWindow pin : pins) pin.fitWorkspace();
+        if(textNote!=null)textNote.fit();
         if (bubble == null || draggingBubble) return;
         stopBubbleAnimation();
         restoreBubblePosition();
@@ -1027,6 +1069,7 @@ public final class CaptureService extends Service {
     @Override
     public void onDestroy() {
         running = false;Library.prefs(this).unregisterOnSharedPreferenceChangeListener(settingChange);closeShelf();stopRegion();
+        if(textNote!=null){textNote.close(false);textNote=null;}
         main.removeCallbacks(resumeScreen);
         cancelPendingFrame();
         if (appOps != null) {

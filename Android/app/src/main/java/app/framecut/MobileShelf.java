@@ -9,7 +9,7 @@ import java.io.File;
 import java.util.*;
 
 final class MobileShelf extends LinearLayout {
-    interface Actions {void tool(String name);void close();void move(float dx,float dy,boolean save);boolean drag(View source,Library.Item item);}
+    interface Actions {void tool(String name);boolean available(String name);void close();void move(float dx,float dy,boolean save);boolean drag(View source,Library.Item item);}
     private final Actions actions;
     private final LinearLayout tabs,body;
     private Library.Item selected;
@@ -28,7 +28,7 @@ final class MobileShelf extends LinearLayout {
         head.addView(title,new LayoutParams(0,-2,1));TextView close=chip(head,"×",actions::close,false);close.setContentDescription(L.pick("关闭中转站","Close shelf"));
         tabs=new LinearLayout(c);tabs.setPadding(0,dp(4),0,dp(4));addView(tabs);
         body=Ui.stack(c);body.setPadding(dp(4),dp(4),dp(4),dp(4));body.setBackground(Ui.outlined(c,0xf7ffffff,14,Ui.LINE));addView(body,new LayoutParams(-1,0,1));
-        handle(L.pick("下方移动中转站","Move shelf with bottom handle"));show(0);
+        handle(L.pick("下方移动中转站","Move shelf with bottom handle"));show(2);
         setOnDragListener((v,e)->{
             if(e.getLocalState()!=null || !Library.prefs(getContext()).getBoolean("dropActions",true))return false;
             if(e.getAction()==DragEvent.ACTION_DROP){
@@ -72,15 +72,42 @@ final class MobileShelf extends LinearLayout {
                 default:return true;}}});
     }
     void refresh(){show(section);}
+    void refreshTools(){if(section==2)show(2);}
+    private void showTools() {
+        ScrollView scroll = new ScrollView(getContext());
+        LinearLayout grid = Ui.stack(getContext());
+        body.addView(scroll, new LayoutParams(-1, -1));
+        scroll.addView(grid);
+        String[][] tools = {
+            {"snap", L.pick("区域截图", "Capture area")}, {"video", L.pick("区域录屏", "Record video")},
+            {"gif", L.pick("制作 GIF", "Record GIF")}, {"write", L.pick("写文字", "Write text")},
+            {"repeat", L.pick("原区域重截", "Repeat area")},
+            {"add", L.pick("收藏文件", "Add files")}, {"clipboard", L.pick("剪贴板贴图", "Pin clipboard")},
+            {"interactive", L.pick("恢复贴图交互", "Restore touch")}, {"hide", L.pick("收起／恢复贴图", "Hide / show pins")},
+            {"opacity", L.pick("贴图透明度", "Pin opacity")}, {"through", L.pick("触摸穿透", "Touch through pins")},
+            {"unpin", L.pick("移除选中贴图", "Close selected pins")}, {"unpinAll", L.pick("移除全部贴图", "Close all pins")}
+        };
+        LinearLayout row = null;
+        for (String[] item : tools) {
+            if (!actions.available(item[0])) continue;
+            if (row == null || row.getChildCount() == 2) {
+                row = new LinearLayout(getContext());
+                grid.addView(row, new LayoutParams(-1, -2));
+            }
+            TextView button = chip(row, item[1], () -> actions.tool(item[0]), false);
+            button.setMinHeight(dp(48));
+            LayoutParams lp = (LayoutParams) button.getLayoutParams();
+            lp.width = 0;
+            lp.weight = 1;
+        }
+        if (row != null && row.getChildCount() == 1) row.addView(new View(getContext()), new LayoutParams(0, 1, 1));
+    }
     private void show(int n){
         section=n;selected=null;body.removeAllViews();tabs.removeAllViews();
-        String[] sections={L.pick("收藏夹","Favorites"),L.pick("历史","History"),L.pick("工具","Tools")};for(int k=0;k<3;k++){int v=k;chip(tabs,sections[k],()->show(v),v==n);}
-        if(n==2){
-            ScrollView scroll=new ScrollView(getContext());LinearLayout tools=Ui.stack(getContext());body.addView(scroll);scroll.addView(tools);
-            String[][] rows={{L.pick("区域截图","Capture area"),"snap",L.pick("原区域重截","Repeat area"),"repeat"},{L.pick("区域录屏","Record video"),"video",L.pick("制作 GIF","Record GIF"),"gif"},{L.pick("剪贴板贴图","Pin clipboard"),"clipboard",L.pick("收藏文件","Add files"),"add"},{L.pick("收起／恢复贴图","Hide / show pins"),"hide",L.pick("贴图透明度","Pin opacity"),"opacity"},{L.pick("鼠标／触摸穿透","Touch through pins"),"through",L.pick("恢复贴图交互","Restore touch"),"interactive"},{L.pick("移除选中贴图","Close selected pins"),"unpin",L.pick("移除全部","Close all"),"unpinAll"}};
-            for(String[] row:rows){LinearLayout buttons=new LinearLayout(getContext());tools.addView(buttons);
-                chip(buttons,row[0],()->actions.tool(row[1]),false);chip(buttons,row[2],()->actions.tool(row[3]),false);}return;
-        }
+        tab(2,L.pick("工具","Tools"));
+        tab(0,L.pick("收藏夹","Favorites"));
+        tab(1,L.pick("历史","History"));
+        if(n==2){showTools();return;}
         items.clear();if(n==0)items.addAll(Library.list(getContext()));else for(File f:Shots.list(getContext()))items.add(Library.history(getContext(),f));
         ListView list=new ListView(getContext());list.setDividerHeight(0);body.addView(list,new LayoutParams(-1,0,1));
         LinearLayout footer=new LinearLayout(getContext());HorizontalScrollView rail=new HorizontalScrollView(getContext());rail.addView(footer);body.addView(rail);
@@ -127,5 +154,13 @@ final class MobileShelf extends LinearLayout {
             if(!Library.prefs(getContext()).getBoolean("dropActions",true)||!actions.drag(v,selected))
                 Library.toast(getContext(),L.pick("请点下方的打开或发送","Use Open or Send below"));return true;
         });
+    }
+
+    private void tab(int index, String name) {
+        TextView button = chip(tabs, name, () -> show(index), section == index);
+        button.setSelected(section == index);
+        LayoutParams lp = (LayoutParams) button.getLayoutParams();
+        lp.width = 0;
+        lp.weight = 1;
     }
 }

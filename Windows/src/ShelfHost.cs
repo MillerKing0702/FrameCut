@@ -14,7 +14,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace FrameCutDesktop
 {
-    internal enum ShelfCommand { Sync=1, Favorites, Collect, HideForCapture, Restore, Quit, SelectFavorite, Reveal, Locate }
+    internal enum ShelfCommand { Sync=1, Favorites, Collect, HideForCapture, Restore, Quit, SelectFavorite, Reveal, Locate, HasText }
     internal sealed class ShelfClient : IDisposable
     {
         internal static readonly int Message=Native.RegisterWindowMessage("FrameCut.Shelf.Command");
@@ -58,6 +58,13 @@ namespace FrameCutDesktop
                 throw new IOException(Words.Pick("中转站未响应，请重试截图。","Shelf is busy; try capture again."));
         }
         internal event Action Failed;
+        internal bool NoteFocused {
+            get {
+                IntPtr active=Native.GetForegroundWindow();uint pid;
+                return child!=0 && active!=IntPtr.Zero && GetWindowThreadProcessId(active,out pid)!=0 && pid==child
+                    && active==FindWindow(null,TextNoteWindow.Caption);
+            }
+        }
         internal void Send(ShelfCommand cmd,bool launch=false,int arg=0)
         {
             if(Handle!=IntPtr.Zero){Drain();Deliver(cmd,arg);return;}
@@ -71,6 +78,10 @@ namespace FrameCutDesktop
         internal void Disable(){
             pending.Clear();
             if(Handle!=IntPtr.Zero){
+                IntPtr present;
+                if(SendMessageTimeout(Handle,Message,(IntPtr)(int)ShelfCommand.HasText,IntPtr.Zero,2,1200,out present)!=IntPtr.Zero && present!=IntPtr.Zero){
+                    Deliver(ShelfCommand.Sync,0);return;
+                }
                 int old=child;Deliver(ShelfCommand.Quit,0);child=0;ready.Stop();
                 if(old!=parent)try{using(var p=Process.GetProcessById(old))p.WaitForExit(1200);}catch(ArgumentException){}
             }else if(ready.Enabled)pending.Enqueue(new KeyValuePair<ShelfCommand,int>(ShelfCommand.Quit,0));
@@ -84,10 +95,12 @@ namespace FrameCutDesktop
         {
             private readonly Action<ShelfCommand,int> run;
             internal Func<bool> IsDragging;
+            internal Func<bool> HasText;
             internal Receiver(int pid,Action<ShelfCommand,int> run){this.run=run;CreateHandle(new CreateParams{Caption=ShelfClient.Title(pid)});}
             protected override void WndProc(ref Message m){
                 if(m.Msg==ShelfClient.Message){
                     var command=(ShelfCommand)m.WParam.ToInt32();
+                    if(command==ShelfCommand.HasText){m.Result=HasText!=null&&HasText()?(IntPtr)1:IntPtr.Zero;return;}
                     if(command==ShelfCommand.HideForCapture && IsDragging!=null && IsDragging()){m.Result=IntPtr.Zero;return;}
                     run(command,unchecked((int)m.LParam.ToInt64()));m.Result=(IntPtr)1;return;
                 }
@@ -105,6 +118,7 @@ namespace FrameCutDesktop
         private readonly RegisteredWaitHandle parentExit;
         private readonly System.Windows.Forms.Timer parentCheck;
         private bool enabled, captured, resumePanel;
+        private bool shelfDisabled;
         private Size shelfSize, configuredSize;
 
         internal ShelfHost(int parent,string root,string pictures){
@@ -125,6 +139,7 @@ namespace FrameCutDesktop
             };
             bubble=new EdgeBubble(root,()=>{if(panel.Visible)panel.Hide();else ShowPanel(false);});
             panel.VisibleChanged+=delegate{if(!panel.Visible && enabled&&!captured)bubble.Arm();};
+            panel.NoteClosed+=delegate{if(shelfDisabled)panel.BeginInvoke((Action)(()=>{if(shelfDisabled&&!panel.HasNote)ExitThread();}));};
             bubble.AutoTuck=storage.ShelfTuck;panel.ShowTargets=storage.ShelfTargets;
             var ui=panel.Handle;
             var parentHandle=OpenProcess(0x00100000,false,parent);
@@ -143,7 +158,7 @@ namespace FrameCutDesktop
                     try{panel.BeginInvoke((Action)ExitThread);}catch(InvalidOperationException){}
                 },null,-1,true);
             }
-            receiver=new Receiver(parent,Run){IsDragging=()=>panel.InDrag};
+            receiver=new Receiver(parent,Run){IsDragging=()=>panel.InDrag,HasText=()=>panel.HasNote};
         }
         internal static byte[] HistoryKey(string path){
             string name=Path.GetFileNameWithoutExtension(path);int pos=name.LastIndexOf('_');Guid id;
@@ -174,7 +189,12 @@ namespace FrameCutDesktop
             switch(cmd){
             case ShelfCommand.Sync:
                 var prefs=new ShotStorage(root,pictures);
-                if(!prefs.ShelfEnabled){panel.BeginInvoke((Action)ExitThread);break;}
+                shelfDisabled=!prefs.ShelfEnabled;
+                if(shelfDisabled){
+                    enabled=false;resumePanel=false;panel.Hide();bubble.Hide();
+                    if(!panel.HasNote)panel.BeginInvoke((Action)ExitThread);
+                    break;
+                }
                 enabled=prefs.ShowBubble;bubble.AutoTuck=prefs.ShelfTuck;panel.ShowTargets=prefs.ShelfTargets;
                 if(configuredSize!=prefs.ShelfSize){
                     shelfSize=configuredSize=prefs.ShelfSize;
@@ -191,9 +211,9 @@ namespace FrameCutDesktop
                 Reveal(!active);if(active)panel.AddAction();break;
             case ShelfCommand.HideForCapture:
                 if(!captured)resumePanel=panel.Visible;
-                captured=true;panel.Hide();bubble.Hide();break;
+                captured=true;panel.Hide();bubble.Hide();panel.CaptureText(true);break;
             case ShelfCommand.Restore:
-                captured=false;if(enabled){bubble.Show();bubble.Arm();}if(resumePanel){resumePanel=false;ShowPanel(false);}break;
+                captured=false;panel.CaptureText(false);if(enabled){bubble.Show();bubble.Arm();}if(resumePanel){resumePanel=false;ShowPanel(false);}break;
             case ShelfCommand.Quit: panel.BeginInvoke((Action)ExitThread);break;
             }
         }

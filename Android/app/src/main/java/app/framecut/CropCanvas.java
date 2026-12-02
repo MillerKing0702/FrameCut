@@ -28,6 +28,7 @@ final class CropCanvas extends View {
     private final RectF selection = new RectF();
     private final RectF beforeDrag = new RectF();
     private final RectF screenImage = new RectF();
+    private final RectF screenSelection = new RectF();
     private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final ArrayList<Stroke> strokes = new ArrayList<>();
@@ -121,7 +122,8 @@ final class CropCanvas extends View {
         drawStrokes(canvas, selection);
         canvas.restore();
 
-        RectF box = new RectF(screenImage.left + selection.left * scale, selectionTop(),
+        RectF box = screenSelection;
+        box.set(screenImage.left + selection.left * scale, selectionTop(),
                 screenImage.left + selection.right * scale, selectionBottom());
         canvas.drawRect(screenImage.left, screenImage.top, screenImage.right, box.top, paint);
         canvas.drawRect(screenImage.left, box.bottom, screenImage.right, screenImage.bottom, paint);
@@ -221,11 +223,32 @@ final class CropCanvas extends View {
         }
     }
 
-    void nudge(int dx,int dy,boolean edge){
-        if(selection.isEmpty())return;
-        if(edge){selection.right=clamp(selection.right+dx,selection.left+1,image.right);selection.bottom=clamp(selection.bottom+dy,selection.top+1,image.bottom);}
-        else selection.offset(clamp(dx,-selection.left,image.right-selection.right),clamp(dy,-selection.top,image.bottom-selection.bottom));
-        invalidate();selectionChanged.run();
+    enum Adjust { MOVE, TOP_LEFT, BOTTOM_RIGHT }
+
+    boolean nudge(int dx, int dy, Adjust target) {
+        if (selection.isEmpty()) return false;
+        float x, y;
+        switch (target) {
+            case TOP_LEFT:
+                x = clamp(dx, -selection.left, selection.width() - 1);
+                y = clamp(dy, -selection.top, selection.height() - 1);
+                selection.left += x;
+                selection.top += y;
+                break;
+            case BOTTOM_RIGHT:
+                x = clamp(dx, 1 - selection.width(), image.right - selection.right);
+                y = clamp(dy, 1 - selection.height(), image.bottom - selection.bottom);
+                selection.right += x;
+                selection.bottom += y;
+                break;
+            default:
+                x = clamp(dx, -selection.left, image.right - selection.right);
+                y = clamp(dy, -selection.top, image.bottom - selection.bottom);
+                selection.offset(x, y);
+        }
+        if (x == 0 && y == 0) return false;
+        postInvalidateOnAnimation();
+        return true;
     }
     private TapRegions tapRegions;
     private void finish(MotionEvent event, int index) {
@@ -244,6 +267,7 @@ final class CropCanvas extends View {
             Rect found=tapRegions.find((int)startX,(int)startY);
             if(found!=null)selection.set(found);
         }
+        if (!selection.isEmpty() && gesture != Gesture.INK) selection.set(region());
         if (!dragged) performClick();
         resetGesture();
         selectionChanged.run();

@@ -51,6 +51,10 @@ internal static class FavoriteImageTest
         Check(items[1].Kind==FavoriteKind.Text&&items[1].Value==text&&items[2].Value==broken,"migration preserves ordinary and malformed legacy text");
         byte[] migrated=File.ReadAllBytes(listPath);new Favorites(root);
         Check(migrated.SequenceEqual(File.ReadAllBytes(listPath)),"migration is idempotent");
+        var literal=new Favorite(FavoriteKind.Text,uri);
+        store.Change(new[]{literal},true);
+        Check(new Favorites(root).List().Any(f=>f.Same(literal)),"an image URI explicitly written as text survives reopening");
+        store.Change(new[]{literal},false);
         var html=Data(DataFormats.Html,"Version:1.0\r\n<!--StartFragment--><a><img src=\""+uri+"\"></a><!--EndFragment-->");
         foreach(var payload in new[]{Data(DataFormats.UnicodeText,uri),html,Data("PNG",new MemoryStream(bytes)),
                     Data("image/png",bytes),Data("FileContents",new MemoryStream(bytes))}){

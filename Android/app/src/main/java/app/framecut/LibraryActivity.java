@@ -159,8 +159,11 @@ public final class LibraryActivity extends Activity {
     }
     private void add(){
         new AlertDialog.Builder(this).setTitle(L.pick("添加收藏","Add favorite")).setItems(new String[]{L.pick("文件或图片","Files or images"),L.pick("文件夹","Folder"),L.pick("文字","Text"),L.pick("从系统照片选择器添加","Add with photo picker")},(d,n)->{
-            if(n==2){EditText input=new EditText(this);new AlertDialog.Builder(this).setTitle(L.pick("收藏文字","Save text")).setView(input).setPositiveButton(L.pick("收藏","Favorite"),(a,b)->{
-                if(input.length()>0){saveText(input.getText().toString());}}).setNegativeButton(L.pick("取消","Cancel"),null).show();return;}
+            if(n==2){
+                if(android.provider.Settings.canDrawOverlays(this))CaptureService.tool(this,"write");
+                else startActivity(new Intent(this,TextComposerActivity.class));
+                return;
+            }
             Intent choose=new Intent(n==1?Intent.ACTION_OPEN_DOCUMENT_TREE:Intent.ACTION_OPEN_DOCUMENT);
             if(n!=1){choose.addCategory(Intent.CATEGORY_OPENABLE).setType(n==3?"image/*":"*/*");choose.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);}
             if(n==3&&Build.VERSION.SDK_INT>=33)choose=new Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*");

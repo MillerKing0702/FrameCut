@@ -188,7 +188,7 @@ namespace FrameCutDesktop
                 case Command.PinClipboard: return true;
                 case Command.TogglePins: return pins.Count!=0;
                 case Command.Capture: return true;
-                case Command.CloseSelectedPins: return pins.Any(pin => pin.Visible && pin.SelectedPin);
+                case Command.CloseSelectedPins: return pins.Any(pin => pin.Visible && pin.SelectedPin) && !shelf.NoteFocused;
                 case Command.CloseAllPins: return pins.Any(pin => pin.Visible);
                 default: return home.CanRun(action);
             }
@@ -399,7 +399,7 @@ namespace FrameCutDesktop
         }
         private void Shelf(ShelfCommand cmd,bool launch=false,int arg=0)
         {
-            if(!storage.ShelfEnabled)return;
+            if(!storage.ShelfEnabled && cmd!=ShelfCommand.Restore)return;
             if((editor!=null || recording!=null) && (cmd==ShelfCommand.Reveal || cmd==ShelfCommand.Favorites || cmd==ShelfCommand.Locate ||
                 cmd==ShelfCommand.SelectFavorite || cmd==ShelfCommand.Collect))return;
             try{shelf.Send(cmd,launch,arg);}catch(Exception e){Inform(Words.Pick("中转站","Shelf"),e.Message,ToolTipIcon.Warning);}

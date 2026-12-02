@@ -31,7 +31,7 @@ namespace FrameCutDesktop
 
         [StructLayout(LayoutKind.Sequential,Pack=1)]
         private struct Blend {internal byte Operation,Flags,Alpha,Format;}
-        private IntPtr dc, bitmap, original;
+        private IntPtr dc, bitmap, original, pixels;
         private Size capacity;
 
         internal void Present(IntPtr hwnd, Rectangle bounds, Action<Graphics,Rectangle> paint,byte alpha=255)
@@ -42,9 +42,33 @@ namespace FrameCutDesktop
                 paint(graphics, new Rectangle(Point.Empty, bounds.Size));
                 graphics.Flush(FlushIntention.Sync);
             }
+            Commit(hwnd,bounds,alpha,0);
+        }
+
+        internal void PresentText(IntPtr hwnd, Rectangle bounds, Bitmap mask)
+        {
+            EnsureCapacity(bounds.Size);
+            var data=mask.LockBits(new Rectangle(0,0,bounds.Width,bounds.Height),
+                System.Drawing.Imaging.ImageLockMode.ReadOnly,System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            try{
+                var row=new int[bounds.Width];
+                for(int y=0;y<bounds.Height;y++){
+                    Marshal.Copy(IntPtr.Add(data.Scan0,y*data.Stride),row,0,row.Length);
+                    for(int x=0;x<row.Length;x++){
+                        int pixel=row[x];
+                        int light=((pixel&255)*19+((pixel>>8)&255)*183+((pixel>>16)&255)*54)>>8;
+                        row[x]=(255-light)<<24; // premultiplied black glyph over a transparent desktop
+                    }
+                    Marshal.Copy(row,0,IntPtr.Add(pixels,y*capacity.Width*4),row.Length);
+                }
+            }finally{mask.UnlockBits(data);}
+            Commit(hwnd,bounds,255,1);
+        }
+
+        private void Commit(IntPtr hwnd,Rectangle bounds,byte alpha,byte format){
             Point destination = bounds.Location, origin = Point.Empty;
             Size size = bounds.Size;
-            var blend=new Blend {Alpha=alpha};
+            var blend=new Blend {Alpha=alpha,Format=format};
             if (!UpdateLayeredWindow(hwnd,IntPtr.Zero,ref destination,ref size,dc,ref origin,0,ref blend,2))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
         }
@@ -70,6 +94,7 @@ namespace FrameCutDesktop
             if (bitmap == IntPtr.Zero) original = previous;
             else DeleteObject(bitmap);
             bitmap = replacement;
+            pixels = bits;
             capacity = next;
         }
 

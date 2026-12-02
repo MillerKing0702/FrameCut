@@ -26,6 +26,9 @@ final class CaptureEditor extends FrameLayout {
     private final CropCanvas canvas;
     private final TextView hint;
     private final LinearLayout toolbar;
+    private final LinearLayout dock;
+    private final TextView adjust;
+    private SelectionControls adjustment;
     private final ImageButton brush;
     private boolean drawing,mosaic;
     private final TextView widthAction;
@@ -50,16 +53,27 @@ final class CaptureEditor extends FrameLayout {
         addView(hint, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL));
 
+        dock = Ui.stack(context);
+        dock.setGravity(Gravity.CENTER_HORIZONTAL);
+        addView(dock, new LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+        android.widget.HorizontalScrollView toolRow = new android.widget.HorizontalScrollView(context);
+        toolRow.setHorizontalScrollBarEnabled(false);
+        dock.addView(toolRow, new LinearLayout.LayoutParams(-2, -2));
         toolbar = new LinearLayout(context);
         toolbar.setGravity(Gravity.CENTER);
         toolbar.setPadding(Ui.dp(context, 5), Ui.dp(context, 5), Ui.dp(context, 5), Ui.dp(context, 5));
         toolbar.setBackground(Ui.outlined(context, 0xff192922, 21, 0xff435c50));
         toolbar.setElevation(Ui.dp(context, 8));
-        addView(toolbar, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+        toolRow.addView(toolbar);
 
         ImageButton check = addTool(Ui.Symbol.CHECK, L.pick("保存到相册和应用","Save to album and history"), Ui.INK, Ui.MINT);
         check.setOnClickListener(v -> actions.finish(Output.ALBUM));
+        adjust = Ui.action(context, L.pick("微调", "Adjust"), Ui.MINT, 0xff2b3d34);
+        adjust.setContentDescription(L.pick("选区微调", "Adjust selection"));
+        adjust.setPadding(Ui.dp(context, 6), 0, Ui.dp(context, 6), 0);
+        adjust.setMinWidth(Ui.dp(context, 48));
+        toolbar.addView(adjust);
+        adjust.setOnClickListener(v -> toggleAdjustment());
         brush = addTool(Ui.Symbol.BRUSH, L.pick("画笔 · 长按换色或撤销","Brush · hold for colors and tools"), Ui.WHITE, 0xff2b3d34);
         brush.setOnClickListener(v -> {boolean enable=!drawing||mosaic;mosaic=false;canvas.mosaic(false);toggleBrush(enable);});
         brush.setOnLongClickListener(v -> {
@@ -73,7 +87,7 @@ final class CaptureEditor extends FrameLayout {
         widthAction=Ui.action(context,L.pick("粗细","Size"),Ui.WHITE,0xff2b3d34);
         widthAction.setContentDescription(L.pick("调整画笔或马赛克粗细","Adjust brush or mosaic width"));toolbar.addView(widthAction);
         widthAction.setOnClickListener(v->showWidth());
-        toolbar.setVisibility(GONE);
+        dock.setVisibility(GONE);
 
         setOnApplyWindowInsetsListener((v, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
@@ -94,9 +108,9 @@ final class CaptureEditor extends FrameLayout {
 
     private ImageButton addTool(Ui.Symbol symbol, String label, int foreground, int background) {
         ImageButton tool = Ui.iconButton(getContext(), symbol, label, foreground, background);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(Ui.dp(getContext(), 56), Ui.dp(getContext(), 52));
-        params.setMarginStart(Ui.dp(getContext(), 3));
-        params.setMarginEnd(Ui.dp(getContext(), 3));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(Ui.dp(getContext(), 48), Ui.dp(getContext(), 48));
+        params.setMarginStart(Ui.dp(getContext(), 1));
+        params.setMarginEnd(Ui.dp(getContext(), 1));
         toolbar.addView(tool, params);
         return tool;
     }
@@ -104,21 +118,26 @@ final class CaptureEditor extends FrameLayout {
     void recordingMode(String type){
         hint.setText(L.pick("拖动框选 · ","Drag to select · ")+type+L.pick(" · 返回取消"," · Back to cancel"));
         for(int i=0;i<toolbar.getChildCount();i++)toolbar.getChildAt(i).setVisibility(GONE);
-        TextView start=Ui.action(getContext(),L.pick("开始","Start ")+type,Ui.INK,Ui.MINT);toolbar.addView(start);
+        TextView start=Ui.action(getContext(),L.pick("开始","Start ")+type,Ui.INK,Ui.MINT);toolbar.addView(start,0);
+        adjust.setVisibility(VISIBLE);
         start.setOnClickListener(v->actions.finish(Output.ALBUM));
     }
 
     private void refreshTools() {
         boolean show = canvas.hasSelection();
         hint.setVisibility(show ? GONE : VISIBLE);
-        toolbar.setVisibility(show ? VISIBLE : GONE);
+        dock.setVisibility(show ? VISIBLE : GONE);
         LayoutParams hintLayout = (LayoutParams) hint.getLayoutParams();
         int gap = Ui.dp(getContext(), 12);
         if (hintLayout.topMargin != topInset + gap) {
             hintLayout.topMargin = topInset + gap;
             hint.setLayoutParams(hintLayout);
         }
-        LayoutParams layout = (LayoutParams) toolbar.getLayoutParams();
+        if (adjustment != null) {
+            adjustment.refresh();
+            return;
+        }
+        LayoutParams layout = (LayoutParams) dock.getLayoutParams();
         int toolbarHeight = Ui.dp(getContext(), 62);
         boolean placeAbove = canvas.selectionBottom() > getHeight() - bottomInset - gap - toolbarHeight
                 && canvas.selectionTop() > topInset + gap + toolbarHeight;
@@ -128,11 +147,36 @@ final class CaptureEditor extends FrameLayout {
             layout.gravity = gravity;
             layout.topMargin = topInset + gap;
             layout.bottomMargin = bottomInset + gap;
-            toolbar.setLayoutParams(layout);
+            dock.setLayoutParams(layout);
         }
     }
 
+    private void toggleAdjustment() {
+        if (adjustment != null) {
+            closeAdjustment();
+            return;
+        }
+        adjustment = new SelectionControls(getContext(), canvas);
+        boolean atTop = (((LayoutParams) dock.getLayoutParams()).gravity & Gravity.VERTICAL_GRAVITY_MASK) == Gravity.TOP;
+        int width = Math.min(Ui.dp(getContext(), 312), getWidth() - Ui.dp(getContext(), 8));
+        dock.addView(adjustment, atTop ? dock.getChildCount() : 0, new LinearLayout.LayoutParams(width, -2));
+        adjust.setSelected(true);
+        adjust.setTextColor(Ui.INK);
+        adjust.setBackground(Ui.ripple(getContext(), Ui.MINT, 14));
+    }
+
+    private void closeAdjustment() {
+        if (adjustment == null) return;
+        dock.removeView(adjustment);
+        adjustment = null;
+        adjust.setSelected(false);
+        adjust.setTextColor(Ui.MINT);
+        adjust.setBackground(Ui.ripple(getContext(), 0xff2b3d34, 14));
+        refreshTools();
+    }
+
     private void toggleBrush(boolean enabled) {
+        closeAdjustment();
         drawing = enabled;
         canvas.setDrawing(drawing);
         brush.setImageDrawable(Ui.icon(getContext(), Ui.Symbol.BRUSH, drawing ? Ui.INK : Ui.WHITE));
@@ -167,11 +211,6 @@ final class CaptureEditor extends FrameLayout {
         });
         TextView blocks=Ui.action(context,L.pick("马赛克","Mosaic"),Ui.WHITE,0xff2b3d34);panel.addView(blocks);
         blocks.setOnClickListener(v->{mosaic=true;canvas.mosaic(true);toggleBrush(true);palette.dismiss();});
-        TextView adjust=Ui.action(context,L.pick("选区微调","Adjust selection"),Ui.WHITE,0xff2b3d34);panel.addView(adjust);
-        adjust.setOnClickListener(v->{LinearLayout n=Ui.stack(context);android.widget.CheckBox edge=new android.widget.CheckBox(context);edge.setTextColor(Ui.WHITE);edge.setText(L.pick("调右边／下边","Adjust right / bottom edge"));n.addView(edge);
-            LinearLayout buttons=new LinearLayout(context);n.addView(buttons);String[] signs={"←","↑","→","↓"};int[] xs={-1,0,1,0},ys={0,-1,0,1};
-            for(int k=0;k<4;k++){final int i=k;TextView b=Ui.action(context,signs[k],Ui.WHITE,0xff2b3d34);buttons.addView(b,new LinearLayout.LayoutParams(0,-2,1));
-                b.setOnClickListener(a->canvas.nudge(xs[i],ys[i],edge.isChecked()));}showColorPanel(n,240);});
         showColorPanel(panel, 240);
     }
 
@@ -212,6 +251,7 @@ final class CaptureEditor extends FrameLayout {
     }
 
     private void showColorPanel(View panel, int widthDp) {
+        closeAdjustment();
         if (palette != null) palette.dismiss();
         Context context = getContext();
         int width = Math.min(Ui.dp(context, widthDp), getWidth() - Ui.dp(context, 16));
@@ -224,11 +264,11 @@ final class CaptureEditor extends FrameLayout {
         palette.setBackgroundDrawable(Ui.round(context, 0xff192922, 17));
         palette.setOutsideTouchable(true);
         palette.setElevation(Ui.dp(context, 12));
-        boolean toolbarAtTop = (((LayoutParams) toolbar.getLayoutParams()).gravity & Gravity.VERTICAL_GRAVITY_MASK)
+        boolean toolbarAtTop = (((LayoutParams) dock.getLayoutParams()).gravity & Gravity.VERTICAL_GRAVITY_MASK)
                 == Gravity.TOP;
         int gap = Ui.dp(context, 8);
-        palette.showAsDropDown(toolbar, (toolbar.getWidth() - width) / 2,
-                toolbarAtTop ? gap : -toolbar.getHeight() - palette.getHeight() - gap);
+        palette.showAsDropDown(dock, (dock.getWidth() - width) / 2,
+                toolbarAtTop ? gap : -dock.getHeight() - palette.getHeight() - gap);
     }
 
     private void addColor(LinearLayout panel, String name, int color) {
@@ -261,6 +301,7 @@ final class CaptureEditor extends FrameLayout {
 
     void setBusy(boolean busy) {
         this.busy = busy;
+        if (busy) closeAdjustment();
         toolbar.setAlpha(busy ? 0.55f : 1);
         for (int i = 0; i < toolbar.getChildCount(); i++) toolbar.getChildAt(i).setEnabled(!busy);
     }
@@ -271,7 +312,10 @@ final class CaptureEditor extends FrameLayout {
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         if (event.getKeyCode() != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event);
-        if (!busy && event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) actions.cancel();
+        if (!busy && event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+            if (adjustment != null) closeAdjustment();
+            else actions.cancel();
+        }
         return true;
     }
 
