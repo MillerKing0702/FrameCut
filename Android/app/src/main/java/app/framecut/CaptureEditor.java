@@ -102,7 +102,9 @@ final class CaptureEditor extends FrameLayout {
             refreshTools();
             return insets;
         });
-        addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> refreshTools());
+        addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (r-l != or-ol || b-t != ob-ot) refreshTools();
+        });
         requestFocus();
     }
 

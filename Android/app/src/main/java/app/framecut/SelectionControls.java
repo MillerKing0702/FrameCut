@@ -15,6 +15,7 @@ final class SelectionControls extends LinearLayout {
     private final CropCanvas canvas;
     private final TextView geometry;
     private final CheckBox singlePixel;
+    private final Rect current = new Rect(), displayed = new Rect();
     private CropCanvas.Adjust target = CropCanvas.Adjust.MOVE;
 
     SelectionControls(Context context, CropCanvas canvas) {
@@ -91,8 +92,10 @@ final class SelectionControls extends LinearLayout {
     }
 
     void refresh() {
-        Rect r = canvas.region();
-        geometry.setText("(" + r.left + ", " + r.top + ")   " + r.width() + " × " + r.height());
+        canvas.region(current);
+        if (displayed.equals(current)) return;
+        displayed.set(current);
+        geometry.setText("(" + current.left + ", " + current.top + ")   " + current.width() + " × " + current.height());
     }
 
     private static final class Arrow extends android.widget.Button {

@@ -47,7 +47,8 @@ final class CropCanvas extends View {
     void width(boolean blocks,int value){brush().edit().putInt(blocks?"mosaicWidth":"penWidth",value).apply();}
     void mosaic(boolean value){mosaic=value;}
     void selectAll(){selection.set(image);selectionChanged.run();invalidate();}
-    Rect region(){Rect r=new Rect();selection.roundOut(r);r.intersect(0,0,frame.getWidth(),frame.getHeight());return r;}
+    Rect region(){Rect r=new Rect();region(r);return r;}
+    void region(Rect r){selection.roundOut(r);r.intersect(0,0,frame.getWidth(),frame.getHeight());}
     private android.graphics.BitmapShader pattern(){
         if(tiles==null){
             int w=Math.max(1,frame.getWidth()/10), h=Math.max(1,frame.getHeight()/10);
