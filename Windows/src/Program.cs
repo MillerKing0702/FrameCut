@@ -133,6 +133,9 @@ namespace FrameCutDesktop
             trayMenu.Items.Add(Words.Pick("录制 GIF…","Record GIF…"),null,delegate{SelectRecording(true);});
             stopItem=trayMenu.Items.Add(Words.Pick("停止录制","Stop recording"),null,delegate{StopRecording();}) as ToolStripMenuItem;
             stopItem.Visible=false;
+            var makeGripSpace=trayMenu.Items.Add(Words.Pick("缩小录制范围以显示把手","Inset recording area to show grip"),null,
+                delegate{if(hud!=null)hud.MakeGripSpace();});
+            makeGripSpace.Visible=false;
             trayMenu.Items.Add(Words.Pick("截图历史", "History"), null, delegate { ShowHistory(); });
             trayMenu.Items.Add(Words.Pick("收藏夹 / 中转站","Favorites / shelf"),null,delegate{Shelf(ShelfCommand.Reveal,true);}).Tag="shelf";
             trayMenu.Items.Add(Words.Pick("原区域再截一次","Recapture last area"),null,delegate{RepeatCapture();});
@@ -150,6 +153,7 @@ namespace FrameCutDesktop
             tray.DoubleClick += delegate { ShowHistory(); };
             RefreshTray();
             trayMenu.Opening+=delegate{
+                makeGripSpace.Visible=hud!=null&&hud.NeedsGripSpace;
                 foreach(ToolStripItem item in trayMenu.Items)if(object.Equals(item.Tag,"shelf"))item.Visible=storage.ShelfEnabled;
             };
             shelf.Failed+=()=>Inform("FrameCut",Words.Pick("中转站启动失败，可从主窗口的收藏夹重试。","Shelf startup failed. Open Favorites to retry."),ToolTipIcon.Warning);

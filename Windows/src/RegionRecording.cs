@@ -12,6 +12,8 @@ namespace FrameCutDesktop
     {
         private readonly ShotStorage storage;
         private readonly Rectangle area;
+        private readonly object regionLock=new object();
+        private Rectangle source;
         internal readonly bool Gif;
         private readonly string folder;
         private readonly TimeSpan limit;
@@ -26,13 +28,24 @@ namespace FrameCutDesktop
         internal string Format {get;private set;}
         internal TimeSpan Elapsed {get{return clock.Elapsed;}}
         internal RegionRecording(ShotStorage storage,Rectangle area,bool gif,Action completed,TimeSpan? testLimit=null){
-            this.storage=storage;this.area=area;Gif=gif;this.completed=completed;
+            this.storage=storage;this.area=source=area;Gif=gif;this.completed=completed;
             folder=Path.GetFullPath(gif?storage.Recording.GifFolder:storage.Recording.VideoFolder);
             limit=testLimit??TimeSpan.FromMinutes(gif?storage.Recording.GifMinutes:storage.Recording.VideoMinutes);
             Format=gif?"GIF":"MP4";worker=new Thread(Run){IsBackground=true,Name="FrameCut region recorder"};
             worker.SetApartmentState(ApartmentState.MTA);
         }
         internal void Start(){worker.Start();}
+        internal Rectangle Source {get{lock(regionLock)return source;}}
+        internal void Reframe(Rectangle next,Action placeGuide,bool flush){
+            lock(regionLock){
+                if(source==next || Interlocked.Read(ref stopTicks)>=0)return;
+                placeGuide();
+                // On systems without window exclusion the border and HUD must leave the new area before it is sampled.
+                if(flush)Native.DwmFlush();
+                source=next;
+            }
+        }
+        private void Read(RegionFrames frames){lock(regionLock)frames.Read(source);}
         internal void Stop(){
             Interlocked.CompareExchange(ref stopTicks,clock.Elapsed.Ticks,-1);stop.Set();
         }
@@ -70,7 +83,7 @@ namespace FrameCutDesktop
                         file=new FileStream(partial,FileMode.Create,FileAccess.ReadWrite,FileShare.Read,65536);
                         writer=Gif?(IRecordingWriter)new GifRecordingWriter(file,area.Size):new MkvRecordingWriter(file,area.Size,fps);
                     }
-                    Native.DwmFlush();frames.Read();clock.Start();
+                    Native.DwmFlush();Read(frames);clock.Start();
                     long previous=0,step=TimeSpan.TicksPerSecond/fps,deadline=step;
                     bool wrote=false;
                     while(true){
@@ -93,7 +106,7 @@ namespace FrameCutDesktop
                             }
                             if(requested>=0 || (limit>TimeSpan.Zero && end>=limit.Ticks))break;
                             previous=end;
-                            try{frames.Read();}catch(Exception e){Error=e;break;}
+                            try{Read(frames);}catch(Exception e){Error=e;break;}
                             // Drop missed capture instants instead of letting a queue of raw frames grow.
                             deadline=(clock.Elapsed.Ticks/step+1)*step;
                     }

@@ -104,6 +104,7 @@ internal static class RecordingTest
                 }
             }
         }
+        RecordingFrameTest.Run(storage,keep);
         if(keep==null){
             foreach(string f in Directory.GetFiles(root,"*",SearchOption.AllDirectories))File.Delete(f);
             foreach(string d in Directory.GetDirectories(root,"*",SearchOption.AllDirectories).OrderByDescending(x=>x.Length))Directory.Delete(d,false);
