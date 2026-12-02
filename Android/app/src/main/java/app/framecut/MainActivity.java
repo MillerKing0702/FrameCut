@@ -139,6 +139,10 @@ public final class MainActivity extends Activity {
         for(String name:new String[]{L.pick("收藏夹","Favorites"),L.pick("相册","Albums"),L.pick("录制","Record")}){
             TextView b=Ui.action(this,name,Ui.GREEN,0xffe2efe6);libraryNav.addView(b,new LinearLayout.LayoutParams(0,dp(42),1));
             b.setOnClickListener(v->{if(name.equals(L.pick("录制","Record"))){
+                if(CaptureService.isRecording()){
+                    new AlertDialog.Builder(this).setItems(new String[]{L.pick("找回录制边框","Reveal recording grip"),L.pick("停止录制","Stop recording")},
+                        (d,n)->{if(n==0)CaptureService.adjustFromActivity(this);else CaptureService.stopFromActivity(this);}).show();return;
+                }
                 new AlertDialog.Builder(this).setTitle(L.pick("框选区域后开始","Select an area to start")).setItems(new String[]{L.pick("区域录屏","Record video"),L.pick("制作 GIF","Record GIF")},(d,n)->{
                     if(!CaptureService.isRunning()){pendingTool=n==0?"video":"gif";permissions.enableCapture();}
                     else CaptureService.tool(this,n==0?"video":"gif");

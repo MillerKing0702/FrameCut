@@ -18,9 +18,14 @@ final class MobileRecording {
     private final Context context;private final Rect area,screen;private final boolean gif;
     private final ProjectionFrames projection;private final Done done;private final Handler main=new Handler(Looper.getMainLooper());
     private final HandlerThread thread=new HandlerThread("framecut-region");private Handler worker;private ImageReader reader;
-    private Bitmap bitmap;private int[] pixels;private ByteBuffer packed;private File temp;private GifFile animation;private MobileVideo video;
+    private Bitmap bitmap,scratch;private Canvas output;private int[] pixels;private ByteBuffer packed;private File temp;private GifFile animation;private MobileVideo video;
+    private final RecordingGuide guide;
+    private final Rect source=new Rect(),candidate=new Rect(),destination=new Rect();
+    private Image retained;
+    private final Paint scalePaint=new Paint(Paint.FILTER_BITMAP_FLAG);
     private long start=-1,waiting,limit;private String captureWarning;private int count;private long previousVideo=-1000;private volatile boolean stopping;private boolean ended;private String ext;
-    MobileRecording(Context c,ProjectionFrames proj,Rect display,Rect crop,boolean gif,Done done){
+    MobileRecording(Context c,ProjectionFrames proj,Rect display,Rect crop,boolean gif,RecordingGuide guide,Done done){
+        this.guide=guide;
         context=c.getApplicationContext();projection=proj;screen=new Rect(display);area=new Rect(crop);this.gif=gif;this.done=done;
         if(!new Rect(0,0,display.width(),display.height()).contains(area)||area.isEmpty())throw new IllegalArgumentException(L.pick("选区已失效","Selection no longer valid"));
         limit=Library.prefs(c).getInt(gif?"gifMinutes":"videoMinutes",gif?5:30)*60000L;
@@ -40,7 +45,12 @@ final class MobileRecording {
         if(ended||stopping)return;
         try{
             boolean update=false;
-            try(Image image=reader.acquireLatestImage()){if(image!=null){read(image);update=true;}}
+            try{
+                Image image=reader.acquireLatestImage();
+                if(image!=null){if(retained!=null)retained.close();retained=image;}
+                // A static app may not generate a new projection buffer just because an overlay moved.
+                if(retained!=null && (image!=null||guide.requestedDifferentFrom(source)))update=read(retained,image!=null);
+            }
             catch(RuntimeException|IOException e){
                 if(count==0)throw e;captureWarning=L.pick("取帧中断，已保存已有画面","Capture interrupted; existing frames saved");end(null);return;
             }
@@ -58,13 +68,44 @@ final class MobileRecording {
             worker.postDelayed(this::tick,Math.max(1,target-SystemClock.elapsedRealtime()));
         }catch(Exception|OutOfMemoryError e){end(e);}
     }
-    private void read(Image img)throws IOException{
+    private boolean read(Image img,boolean fresh)throws IOException{
         Image.Plane plane=img.getPlanes()[0];if(plane.getPixelStride()!=4)throw new IOException(L.pick("设备不支持 RGBA 取帧","Unsupported screen pixel format"));
         int w=area.width(),h=area.height(),stride=plane.getRowStride();
-        if(bitmap==null){bitmap=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);pixels=new int[Math.multiplyExact(w,h)];packed=ByteBuffer.allocateDirect(Math.multiplyExact(w*h,4));}
-        ByteBuffer buffer=plane.getBuffer();int origin=buffer.position();int max=buffer.limit();packed.clear();
-        for(int y=0;y<h;y++){int row=origin+(area.top+y)*stride+area.left*4;buffer.limit(max);buffer.position(row);buffer.limit(row+w*4);packed.put(buffer);}
-        packed.flip();bitmap.copyPixelsFromBuffer(packed);bitmap.getPixels(pixels,0,w,0,0,w,h);
+        boolean warmingUp=bitmap==null && SystemClock.elapsedRealtime()-waiting<500;
+        ByteBuffer buffer=plane.getBuffer();if(!guide.source(buffer,stride,candidate,warmingUp)||(!fresh&&candidate.equals(source)))return false;
+        source.set(candidate);
+        if(bitmap==null){bitmap=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);output=new Canvas(bitmap);pixels=new int[Math.multiplyExact(w,h)];}
+        int sw=source.width(),sh=source.height(),bytes=Math.multiplyExact(Math.multiplyExact(sw,sh),4);
+        if(packed==null || packed.capacity()<bytes){
+            long max=(long)screen.width()*screen.height()*4;
+            int capacity=(int)Math.min(max,Math.max(bytes,packed==null?bytes:packed.capacity()*1.5));
+            packed=ByteBuffer.allocateDirect(capacity);
+        }
+        int origin=buffer.position(),max=buffer.limit();packed.clear();
+        try{for(int y=0;y<sh;y++){
+                int row=origin+(source.top+y)*stride+source.left*4;
+                buffer.limit(max);buffer.position(row);buffer.limit(row+sw*4);packed.put(buffer);
+        }}finally{buffer.limit(max);buffer.position(origin);}
+        packed.flip();
+        if(sw==w&&sh==h){bitmap.copyPixelsFromBuffer(packed);destination.set(0,0,w,h);}
+        else{
+            if(scratch==null || scratch.getAllocationByteCount()<bytes){
+                if(scratch!=null)scratch.recycle();
+                int rows=Math.min(screen.height(),(int)((packed.capacity()/4L+screen.width()-1)/screen.width()));
+                scratch=Bitmap.createBitmap(screen.width(),rows,Bitmap.Config.ARGB_8888);
+            }
+            if(scratch.getWidth()!=sw||scratch.getHeight()!=sh)scratch.reconfigure(sw,sh,Bitmap.Config.ARGB_8888);
+            scratch.copyPixelsFromBuffer(packed);
+            double scale=Math.min(w/(double)sw,h/(double)sh);
+            int dw=Math.max(1,(int)Math.round(sw*scale)),dh=Math.max(1,(int)Math.round(sh*scale));
+            int left=(w-dw)/2,top=(h-dh)/2;
+            if(destination.width()!=dw||destination.height()!=dh){
+                if(dw<w||dh<h)output.drawColor(Color.BLACK);
+                destination.set(left,top,left+dw,top+dh);
+            }
+            output.drawBitmap(scratch,null,destination,scalePaint);
+        }
+        bitmap.getPixels(pixels,0,w,0,0,w,h);return true;
     }
     private void prepare()throws Exception{
         temp=File.createTempFile("region-",".partial",context.getCacheDir());int w=area.width(),h=area.height();
@@ -87,7 +128,7 @@ final class MobileRecording {
         }catch(Exception|OutOfMemoryError e){detail=L.pick("录制未完成：","Recording incomplete: ")+(e.getMessage()==null?L.pick("设备编码失败","Encoder failed"):e.getMessage());}
         finally{
             try{if(video!=null)video.close();if(animation!=null)animation.close();}catch(Exception ignored){}
-            if(reader!=null)reader.close();if(bitmap!=null)bitmap.recycle();if(temp!=null)temp.delete();thread.quitSafely();
+            if(retained!=null)retained.close();if(reader!=null)reader.close();if(bitmap!=null)bitmap.recycle();if(scratch!=null)scratch.recycle();if(temp!=null)temp.delete();thread.quitSafely();
         }
         final Uri uri=result;final String message=detail;main.post(()->done.finish(uri,message));
     }

@@ -19,22 +19,19 @@ namespace FrameCutDesktop
         }
 
         private readonly Action<Rectangle> change;
-        private readonly bool excluded;
         private Rectangle source,ring,hole,handle,initial,dragMonitor;
         private Point press;
         private Grip dragging;
         private int dpi;
-        internal bool Excluded {get{return excluded;}}
         internal Rectangle MoveHandle {get{return handle.IsEmpty?Rectangle.Empty:RectangleToScreen(handle);}}
 
-        internal RecordingFrame(Action<Rectangle> change,bool exteriorOnly){
+        internal RecordingFrame(Action<Rectangle> change){
             this.change=change;
             Text=Words.Pick("录制范围","Recording area");
             AccessibleDescription=Words.Pick("拖把手移动，拖边或角调整范围","Drag the grip to move, or an edge or corner to resize");
             FormBorderStyle=FormBorderStyle.None;TopMost=true;ShowInTaskbar=false;StartPosition=FormStartPosition.Manual;
-            AutoScaleMode=AutoScaleMode.None;BackColor=Color.FromArgb(21,76,56);
+            AutoScaleMode=AutoScaleMode.None;BackColor=Color.FromArgb(12,60,34);
             SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint,true);
-            excluded=!exteriorOnly && ExcludeFromCapture(Handle);
         }
         protected override bool ShowWithoutActivation {get{return true;}}
         protected override CreateParams CreateParams {
@@ -47,7 +44,7 @@ namespace FrameCutDesktop
             var screen=Screen.FromRectangle(area).Bounds;
             int nextDpi=Native.DpiForWindow(Handle);
             bool scaleChanged=nextDpi!=dpi;dpi=nextDpi;
-            int border=Px(5),inner=excluded?Px(3):0;
+            int border=Px(2)+1;
             Rectangle outer=Rectangle.Inflate(area,border,border);
             int w=Math.Min(Px(48),screen.Width),h=Px(12);
             int x=Theme.Clamp(area.Left+(area.Width-w)/2,screen.Left,screen.Right-w);
@@ -58,13 +55,12 @@ namespace FrameCutDesktop
                     int y=Theme.Clamp(area.Top+(area.Height-w)/2,screen.Top,screen.Bottom-w);
                     if(outer.Left-h>=screen.Left)grip=new Rectangle(outer.Left-h,y,h,w);
                     else if(outer.Right+h<=screen.Right)grip=new Rectangle(outer.Right,y,h,w);
-                    else if(excluded)grip.Y=area.Top;
                     else grip=Rectangle.Empty;
                 }
             }
             Rectangle bounds=Rectangle.Intersect(screen,grip.IsEmpty?outer:Rectangle.Union(outer,grip));
             Rectangle newRing=Local(outer,bounds.Location);
-            Rectangle newHole=Local(Rectangle.Inflate(area,-inner,-inner),bounds.Location);
+            Rectangle newHole=Local(area,bounds.Location);
             Rectangle newGrip=grip.IsEmpty?Rectangle.Empty:Local(grip,bounds.Location);
             bool newShape=Region==null||scaleChanged||newRing!=ring||newHole!=hole||newGrip!=handle||bounds.Size!=Size;
             source=area;ring=newRing;hole=newHole;handle=newGrip;
@@ -74,26 +70,18 @@ namespace FrameCutDesktop
                 if(hole.Width>0&&hole.Height>0)shape.Exclude(hole);
                 if(!handle.IsEmpty)shape.Union(handle);
                 var old=Region;Region=shape;if(old!=null)old.Dispose();
-                Invalidate();
+                Invalidate();if(Visible)Update();
             }
         }
 
         protected override void OnPaint(PaintEventArgs e){
             base.OnPaint(e);
-            Rectangle outline=Local(source,Bounds.Location);
-            if(!excluded)outline.Inflate(Px(2),Px(2));
-            using(var pen=new Pen(Color.FromArgb(130,245,170),Px(2))){
-                if(outline.Width>0&&outline.Height>0)e.Graphics.DrawRectangle(pen,outline.X,outline.Y,outline.Width-1,outline.Height-1);
-                int length=Math.Min(Px(10),(Math.Min(outline.Width,outline.Height)-1)/2);
-                if(length>1){
-                    pen.Color=Color.FromArgb(229,255,235);pen.Width=Px(3);
-                    for(int corner=0;corner<4;corner++){
-                        bool left=(corner&1)==0,top=(corner&2)==0;
-                        int x=left?outline.Left:outline.Right-1,y=top?outline.Top:outline.Bottom-1;
-                        e.Graphics.DrawLine(pen,x,y,x+(left?length:-length),y);
-                        e.Graphics.DrawLine(pen,x,y,x,y+(top?length:-length));
-                    }
-                }
+            int line=Px(2);
+            using(var green=new SolidBrush(Color.FromArgb(32,230,111))){
+                e.Graphics.FillRectangle(green,hole.Left-line,hole.Top-line,hole.Width+2*line,line);
+                e.Graphics.FillRectangle(green,hole.Left-line,hole.Bottom,hole.Width+2*line,line);
+                e.Graphics.FillRectangle(green,hole.Left-line,hole.Top,line,hole.Height);
+                e.Graphics.FillRectangle(green,hole.Right,hole.Top,line,hole.Height);
             }
             if(!handle.IsEmpty){
                 if(handle.Width>=handle.Height)e.Graphics.FillRectangle(Brushes.White,handle.Left+handle.Width/4,handle.Top+handle.Height/2-Px(1),handle.Width/2,Px(2));

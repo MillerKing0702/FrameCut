@@ -64,7 +64,7 @@ public final class CaptureService extends Service {
     private Library.Item draggingItem;
     private WindowManager.LayoutParams shelfParams;
     private MobileRecording recorder;
-    private android.widget.TextView recordStop;
+    private RecordingGuide recordingGuide;
     private boolean startingRecord,pinsHidden,shutdownAfterRecording;
     private String mode="snap";
     private final SharedPreferences.OnSharedPreferenceChangeListener settingChange=(p,k)->mainSettings(k);
@@ -156,6 +156,8 @@ public final class CaptureService extends Service {
     private static boolean recordingNow;
     static boolean isRecording(){return recordingNow;}
     static void stopFromActivity(Context c){c.startService(new Intent(c,CaptureService.class).setAction(STOP_RECORD));}
+    private static final String ADJUST_RECORD="app.framecut.ADJUST_RECORD";
+    static void adjustFromActivity(Context c){c.startService(new Intent(c,CaptureService.class).setAction(ADJUST_RECORD));}
     static boolean isRunning() {
         return running;
     }
@@ -174,6 +176,10 @@ public final class CaptureService extends Service {
             return START_NOT_STICKY;
         }
         if(STOP_RECORD.equals(action)){if(!running){stopSelf(startId);return START_NOT_STICKY;}if(recorder!=null)recorder.stop();return restartMode();}
+        if(ADJUST_RECORD.equals(action)){
+            if(!running){stopSelf(startId);return START_NOT_STICKY;}
+            if(recordingGuide!=null)recordingGuide.makeRoom();return restartMode();
+        }
         if (END_PROJECTION.equals(action) || RESTORE_FLOATING.equals(action)) {
             if (!running) {
                 stopSelf(startId);
@@ -385,6 +391,8 @@ public final class CaptureService extends Service {
                 ;
         if(recorder!=null)note.addAction(new Notification.Action.Builder(null,L.pick("停止录制","Stop recording"),PendingIntent.getService(this,3,
             new Intent(this,CaptureService.class).setAction(STOP_RECORD),PendingIntent.FLAG_IMMUTABLE)).build());
+        if(recorder!=null)note.addAction(new Notification.Action.Builder(null,L.pick("找回边框","Reveal grip"),PendingIntent.getService(this,4,
+            new Intent(this,CaptureService.class).setAction(ADJUST_RECORD),PendingIntent.FLAG_IMMUTABLE)).build());
         return note.build();
     }
 
@@ -717,28 +725,28 @@ public final class CaptureService extends Service {
         }catch(Exception e){b.recycle();main.post(()->{toast(L.pick("重截保存失败","Recapture failed"));restoreFloating();});}});return true;
     }
     private void startRegion(Rect crop,boolean gif){
-        if(textNote!=null)textNote.recording();
         Rect full=screenBounds();startingRecord=true;removeEditor();removeBubble();setPinsVisible(false);mode="snap";
         main.postDelayed(()->{
             if(!startingRecord||!running||screenBlocked||frames==null){startingRecord=false;restoreFloating();return;}
             startingRecord=false;
+            boolean started=false;
             try{
-                recorder=new MobileRecording(this,frames,full,crop,gif,(uri,msg)->{
-                    recorder=null;recordingNow=false;removeStop();if(running){if(shutdownAfterRecording)shutDown();else{showForeground(authorized);restoreFloating();}}Shots.announce(this);toast(msg);
+                recordingGuide=new RecordingGuide(overlayContext,windows,full,overlayWorkspace(),crop,this::layout,this::stopRegion,textNote!=null);
+                if(textNote!=null)textNote.recording(recordingGuide.opacity());
+                recordingGuide.show();
+                recorder=new MobileRecording(this,frames,full,crop,gif,recordingGuide,(uri,msg)->{
+                    recorder=null;recordingNow=false;removeGuide();if(running){if(shutdownAfterRecording)shutDown();else{showForeground(authorized);restoreFloating();}}Shots.announce(this);toast(msg);
                 });
-                recorder.start(density());recordingNow=true;Shots.announce(this);showForeground(true);
-                recordStop=Ui.action(overlayContext,gif?L.pick("■ 停止 GIF","■ Stop GIF"):L.pick("■ 停止录屏","■ Stop video"),Ui.WHITE,Ui.GREEN);recordStop.setContentDescription(L.pick("停止录制","Stop recording"));
-                recordStop.setOnClickListener(v->{if(recorder!=null){v.setEnabled(false);recorder.stop();}});
-                Rect a=overlayWorkspace();int w=Ui.dp(overlayContext,108),h=Ui.dp(overlayContext,46);
-                WindowManager.LayoutParams pos=layout(w,h,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
-                pos.x=(int)CropCanvas.clamp(crop.left,a.left,a.right-w);pos.y=crop.bottom+h<=a.bottom?crop.bottom:Math.max(a.top,crop.top-h);
-                if(!Rect.intersects(crop,new Rect(pos.x,pos.y,pos.x+w,pos.y+h))||!getSystemService(NotificationManager.class).areNotificationsEnabled())
-                    windows.addView(recordStop,pos);
-            }catch(Exception e){if(recorder!=null){try{recorder.stop();}catch(Exception ignored){}}recorder=null;recordingNow=false;removeStop();toast(L.pick("无法开始录制：","Could not start recording: ")+e.getMessage());restoreFloating();}
+                recorder.start(density());started=true;recordingNow=true;Shots.announce(this);showForeground(true);
+            }catch(Exception e){
+                removeGuide();
+                if(started)recorder.stop();else{recorder=null;recordingNow=false;restoreFloating();}
+                toast(L.pick("无法开始录制：","Could not start recording: ")+e.getMessage());
+            }
         },110);
     }
-    private void removeStop(){if(recordStop!=null){if(recordStop.isAttachedToWindow())windows.removeViewImmediate(recordStop);recordStop=null;}}
-    private void stopRegion(){startingRecord=false;removeStop();if(recorder!=null)recorder.stop();}
+    private void removeGuide(){if(recordingGuide!=null){recordingGuide.close();recordingGuide=null;}}
+    private void stopRegion(){startingRecord=false;if(recorder!=null)recorder.stop();removeGuide();}
     private void requestConsent() {
         if (!CapturePermissions.allowsBackground(this)) {
             toast(L.pick("请从应用的「权限」页面授权屏幕捕获","Allow screen capture in FrameCut permissions"));

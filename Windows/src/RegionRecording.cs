@@ -36,12 +36,12 @@ namespace FrameCutDesktop
         }
         internal void Start(){worker.Start();}
         internal Rectangle Source {get{lock(regionLock)return source;}}
-        internal void Reframe(Rectangle next,Action placeGuide,bool flush){
+        internal void Reframe(Rectangle next,Action placeGuide){
             lock(regionLock){
                 if(source==next || Interlocked.Read(ref stopTicks)>=0)return;
                 placeGuide();
-                // On systems without window exclusion the border and HUD must leave the new area before it is sampled.
-                if(flush)Native.DwmFlush();
+                // The visible exterior line must leave the new area before the next desktop sample.
+                Native.DwmFlush();
                 source=next;
             }
         }

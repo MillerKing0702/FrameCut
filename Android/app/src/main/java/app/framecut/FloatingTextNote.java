@@ -105,10 +105,11 @@ final class FloatingTextNote {
         }
         view.inkOnly(capture);windows.updateViewLayout(view,position);
     }
-    void recording(){
+    void recording(float guideOpacity){
         if(clean && android.os.Build.VERSION.SDK_INT>=31){
             android.hardware.input.InputManager manager=view.getContext().getSystemService(android.hardware.input.InputManager.class);
-            position.alpha=manager.getMaximumObscuringOpacityForTouch();
+            float maximum=manager.getMaximumObscuringOpacityForTouch();
+            position.alpha=Math.max(0,Math.min(maximum,(maximum-guideOpacity)/Math.max(.001f,1-guideOpacity)))*.99f;
             windows.updateViewLayout(view,position);
         }
     }

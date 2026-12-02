@@ -97,7 +97,17 @@ internal static class RecordingFrameTest
             Pump(80);
             Check(WindowFromPoint(Center(area))==scene.Handle,"the recording frame intercepted its center");
             Check(frame.Visible && !frame.MoveHandle.IsEmpty,"missing move grip");
-            if(exteriorOnly)Check(!frame.Excluded,"exterior-only fallback was not used");
+            CheckVisibleOutline(area);
+            if(!gif&&!odd){
+                using(var front=new Form{FormBorderStyle=FormBorderStyle.None,StartPosition=FormStartPosition.Manual,
+                        Bounds=Rectangle.Inflate(area,20,20),ShowInTaskbar=false,TopMost=true,BackColor=Color.White}){
+                    front.Show();front.Activate();Pump(650);
+                    Check(Native.GetForegroundWindow()==front.Handle,"guide stole foreground focus");
+                    CheckVisibleOutline(area,Color.White);
+                }
+                scene.Activate();Pump(500);CheckVisibleOutline(area);
+                Console.WriteLine("PASS live exterior outline stays visible over light and dark foreground windows");
+            }
             recorder.Start();
             var wait=Stopwatch.StartNew();
             while(recorder.Elapsed==TimeSpan.Zero && wait.ElapsedMilliseconds<4000)Pump(5);
@@ -106,6 +116,7 @@ internal static class RecordingFrameTest
             Drag(frame,Center(frame.MoveHandle),308,0,10);
             var moved=new Rectangle(area.X+308,area.Y,size.Width,size.Height);
             Check(recorder.Source==moved,"moving the grip did not update source");Pump(450);
+            CheckVisibleOutline(moved);
             Drag(frame,new Point(moved.Right,moved.Top+size.Height/2),64,0,6);
             var wide=recorder.Source;
             Check(wide==new Rectangle(moved.X,moved.Y,size.Width+64,size.Height),"right edge resize");Pump(450);
@@ -140,22 +151,32 @@ internal static class RecordingFrameTest
             Console.WriteLine("PASS "+recorder.Format+" decoded moving, wide and tall crops; clear frame, pass-through interior, exact output"+(exteriorOnly?" (outside-only fallback)":""));
         }
     }
+    private static void CheckVisibleOutline(Rectangle area,Color? expectedBackground=null){
+        var sample=Rectangle.Inflate(area,5,5);
+        Native.DwmFlush();
+        using(var screen=Native.GrabScreen(sample)){
+            int left=5,top=5,right=left+area.Width,bottom=top+area.Height;
+            foreach(var p in new[]{new Point(left-1,(top+bottom)/2),new Point(right,(top+bottom)/2),
+                new Point((left+right)/2,top-1),new Point((left+right)/2,bottom)}){
+                Color c=screen.GetPixel(p.X,p.Y);
+                Check(c.G>190&&c.G-c.R>100,"green line is missing on the live desktop at "+p+" ("+c+")");
+            }
+            foreach(var p in new[]{new Point(left,top),new Point(right-1,top),new Point(left,bottom-1),new Point(right-1,bottom-1)}){
+                Color c=screen.GetPixel(p.X,p.Y);
+                Check(expectedBackground.HasValue?c.ToArgb()==expectedBackground.Value.ToArgb():c.G<65,"live outline covers a selected pixel");
+            }
+        }
+    }
     private static void Extremes(ShotStorage storage,Rectangle screen){
         // Verify full-monitor hit targets without ever recording the user's desktop.
         foreach(bool exteriorOnly in new[]{false,true}){
             using(var recorder=new RegionRecording(storage,screen,true,null))
             using(var hud=new RecordingHud(recorder,screen,recorder.Stop,exteriorOnly)){
                 hud.Begin();Pump(50);var frame=FrameOf(hud);
-                if(frame.Excluded){
-                    Check(!frame.MoveHandle.IsEmpty&&WindowFromPoint(Center(frame.MoveHandle))==frame.Handle,"full-screen grip inaccessible");
-                    Drag(frame,new Point(screen.Right-1,screen.Top+screen.Height/2),-37,0,4);
-                    Check(recorder.Source.Right==screen.Right-37,"resizing from the screen edge");
-                }else{
-                    Check(hud.NeedsGripSpace,"missing full-screen fallback");
-                    hud.MakeGripSpace();Pump(45);
-                    Check(!hud.NeedsGripSpace&&screen.Contains(recorder.Source)&&WindowFromPoint(Center(frame.MoveHandle))==frame.Handle,
-                        "legacy full-screen grip recovery");
-                }
+                Check(hud.NeedsGripSpace,"missing full-screen fallback");
+                hud.MakeGripSpace();Pump(45);
+                Check(!hud.NeedsGripSpace&&screen.Contains(recorder.Source)&&WindowFromPoint(Center(frame.MoveHandle))==frame.Handle,
+                    "full-screen grip recovery");
                 hud.End();
             }
         }

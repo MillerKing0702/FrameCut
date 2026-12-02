@@ -8,6 +8,13 @@ import java.io.InputStream;
 import java.security.MessageDigest;
 public final class ShareSink extends Activity {
     public void onCreate(Bundle state){super.onCreate(state);TextView result=new TextView(this);setContentView(result);
+        if(getIntent().getBooleanExtra("recordingBands",false)){
+            setContentView(new android.view.View(this){
+                final android.graphics.Paint paint=new android.graphics.Paint();
+                protected void onDraw(android.graphics.Canvas c){c.drawColor(0xffff0000);paint.setColor(0xff0000ff);c.drawRect(getWidth()/2,0,getWidth(),getHeight(),paint);}
+                public boolean onTouchEvent(android.view.MotionEvent e){if(e.getActionMasked()==android.view.MotionEvent.ACTION_UP)setContentDescription("Fixture tapped");return true;}
+            });return;
+        }
         if(getIntent().getBooleanExtra("solidBackground",false)){result.setBackgroundColor(0xff76cbc0);return;}
         if("text/plain".equals(getIntent().getType())){
             result.setText("RECEIVED TEXT\n"+getIntent().getStringExtra(Intent.EXTRA_TEXT));return;
