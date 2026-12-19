@@ -57,7 +57,9 @@ class RecordingCheck:
         assert image[y:y+h,x:x+w,1].max()<35, "Guide covers the live selection"
 
     def record(self, kind, odd, folder):
-        self.shell("am", "start", "-n", "app.framecut.validation/.ShareSink", "--ez", "recordingBands", "true")
+        # ShareSink also hosts the obstacle fixture. Start a new instance so the
+        # old activity cannot keep its previous layout when it receives a new intent.
+        self.shell("am", "start", "-S", "-n", "app.framecut.validation/.ShareSink", "--ez", "recordingBands", "true")
         time.sleep(.6)
         width = self.screen().shape[1]
         assert width>=640, "Use a portrait emulator at least 640 pixels wide"
