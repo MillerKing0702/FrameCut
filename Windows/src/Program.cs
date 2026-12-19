@@ -77,6 +77,7 @@ namespace FrameCutDesktop
                         Application.Run(context);
                     }
                 } catch (Exception error) {
+                    Environment.ExitCode = 1;
                     MessageBox.Show(Words.Pick("一帧截图无法运行。", "FrameCut could not start.") + Environment.NewLine + error.Message, Words.Pick("一帧截图", "FrameCut"),
                         MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
@@ -169,13 +170,13 @@ namespace FrameCutDesktop
             closeAllItem.Enabled = pins.Count > 0;
             closeSelectedItem.Text = CaptionFor(Words.Pick("取消选中贴图", "Close selected pins"), Command.CloseSelectedPins);
             closeAllItem.Text = CaptionFor(Words.Pick("一键取消全部贴图", "Close all pins"), Command.CloseAllPins);
-            home.UpdateShortcut(hotkey.Registered);
+            home.UpdateShortcut(hotkey.CaptureAvailable);
         }
 
         private string CaptionFor(string title, Command command)
         {
             Shortcut chord = storage.Shortcuts[command];
-            return hotkey.Registered && chord.Count > 0 ? title + "    " + chord : title;
+            return (command==Command.Capture?hotkey.CaptureAvailable:hotkey.Registered) && chord.Count > 0 ? title + "    " + chord : title;
         }
 
         private bool CanRun(Command action)
@@ -183,7 +184,8 @@ namespace FrameCutDesktop
             if (exiting) return false;
             if(recording!=null)return action==Command.StopRecording || action==(recording.Gif?Command.RecordGif:Command.RecordVideo);
             if(settings!=null)return false;
-            if (editor != null) return Native.IsForeground(editor) && editor.CanRun(action);
+            if (editor != null) return (action == Command.CancelCapture || Native.IsForeground(editor)) && editor.CanRun(action);
+            if (action == Command.Capture) return true;
             if (action==Command.Collect) return storage.ShelfEnabled || home.CanFavoriteHere;
             if (home.Viewing) return home.CanRun(action);
             switch (action) {
@@ -191,7 +193,6 @@ namespace FrameCutDesktop
                 case Command.RepeatCapture: return true;
                 case Command.PinClipboard: return true;
                 case Command.TogglePins: return pins.Count!=0;
-                case Command.Capture: return true;
                 case Command.CloseSelectedPins: return pins.Any(pin => pin.Visible && pin.SelectedPin) && !shelf.NoteFocused;
                 case Command.CloseAllPins: return pins.Any(pin => pin.Visible);
                 default: return home.CanRun(action);
@@ -236,8 +237,9 @@ namespace FrameCutDesktop
             ShowHistory();
             using (var dialog = new SettingsWindow(storage, ApplySettings, appIcon, hotkey)) {
                 settings = dialog;
-                dialog.ShowDialog(home);
-                settings = null;
+                hotkey.SetCaptureContext(false, true);
+                try { dialog.ShowDialog(home); }
+                finally { settings = null; hotkey.SetCaptureContext(false); }
             }
         }
 
@@ -274,13 +276,16 @@ namespace FrameCutDesktop
             foreach (PinnedShot pin in pins) pin.Hide();
             Bitmap frame = null;
             try {
+                hotkey.SetCaptureContext(true);
                 shelf.Send(ShelfCommand.HideForCapture);
                 Native.DwmFlush();
                 frame = Native.GrabScreen(screen);
                 var overlay = new CaptureOverlay(frame, screen, storage,mode);
                 frame = null;
                 editor = overlay;
+                overlay.CancelScopeChanged += modal => hotkey.SetCaptureContext(true, modal);
                 overlay.FormClosed += delegate {
+                    hotkey.SetCaptureContext(false);
                     var result=overlay.Result;
                     if(!exiting && result!=null && (result.Action==CaptureAction.RecordVideo || result.Action==CaptureAction.RecordGif)){
                         editor=null;StartRecording(result.Bounds,result.Action==CaptureAction.RecordGif);
@@ -290,6 +295,7 @@ namespace FrameCutDesktop
                 };
                 overlay.Show();
             } catch (Exception error) {
+                hotkey.SetCaptureContext(false);
                 if (frame != null) frame.Dispose();
                 if (editor != null) { editor.Dispose(); editor = null; }
                 Shelf(ShelfCommand.Restore);

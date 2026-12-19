@@ -53,6 +53,8 @@ namespace FrameCutDesktop
         private Gesture gesture;
         private Edge edges;
         private bool drawing;
+        internal event Action<bool> CancelScopeChanged;
+        private bool colorDialogOpen;
         private InkStroke liveInk;
         private int dpi = 96;
         internal CaptureResult Result { get; private set; }
@@ -171,7 +173,15 @@ namespace FrameCutDesktop
         {
             if (IsDisposed || Disposing) return;
             using (var picker = new CaptureColorDialog(customColor, storage.Palette, storage.PaletteMask)) {
-                if (picker.ShowDialog(this) != DialogResult.OK) return;
+                colorDialogOpen = true;
+                if (CancelScopeChanged != null) CancelScopeChanged(true);
+                DialogResult result;
+                try { result = picker.ShowDialog(this); }
+                finally {
+                    colorDialogOpen = false;
+                    if (CancelScopeChanged != null) CancelScopeChanged(false);
+                }
+                if (result != DialogResult.OK) return;
                 ink = customColor = picker.Color;
                 mosaic = false;
                 SetDrawing(true);
@@ -321,6 +331,10 @@ namespace FrameCutDesktop
         }
         protected override bool ProcessCmdKey(ref Message msg,Keys key)
         {
+            if (CanRun(Command.CancelCapture) && storage.Shortcuts[Command.CancelCapture].MatchesKeyMessage(key)) {
+                Run(Command.CancelCapture);
+                return true;
+            }
             if(recordingMode.HasValue && key==Keys.Enter && !selection.IsEmpty){Commit(recordingMode.Value);return true;}
             Keys direction=key&Keys.KeyCode;
             bool resize=(key&Keys.Modifiers)==Keys.Shift;
@@ -618,8 +632,8 @@ namespace FrameCutDesktop
 
         internal bool CanRun(Command action)
         {
+            if (action == Command.CancelCapture) return !colorDialogOpen && !IsDisposed && !Disposing;
             if (recordMenu.Visible || brushMenu.Visible || (sizeMenu != null && sizeMenu.Visible)) return false;
-            if (action == Command.CancelCapture) return true;
             if(recordingMode.HasValue)return !selection.IsEmpty && gesture==Gesture.None &&
                 (action==Command.SaveCapture || action==(recordingMode==CaptureAction.RecordGif?Command.RecordGif:Command.RecordVideo));
             return !selection.IsEmpty && gesture == Gesture.None &&
@@ -630,7 +644,11 @@ namespace FrameCutDesktop
         internal void Run(Command action)
         {
             switch (action) {
-                case Command.CancelCapture: Close(); break;
+                case Command.CancelCapture:
+                    if (!CanRun(action)) break;
+                    Hide();
+                    Close();
+                    break;
                 case Command.RecordVideo: Commit(CaptureAction.RecordVideo); break;
                 case Command.RecordGif: Commit(CaptureAction.RecordGif); break;
                 case Command.SaveCapture: Commit(recordingMode??CaptureAction.Save); break;

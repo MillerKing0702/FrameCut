@@ -28,6 +28,36 @@ namespace FrameCutDesktop
         internal int Count { get { return keys.Length; } }
         internal string Code { get { return string.Join("+", keys.Select(key => ((int)key).ToString(CultureInfo.InvariantCulture))); } }
 
+        internal bool TryGetHotKey(out uint modifiers, out uint key)
+        {
+            modifiers = 0;
+            key = 0;
+            foreach (Keys value in keys) {
+                switch (value) {
+                    case Keys.Menu: modifiers |= 1; break;
+                    case Keys.ControlKey: modifiers |= 2; break;
+                    case Keys.ShiftKey: modifiers |= 4; break;
+                    case Keys.LWin: modifiers |= 8; break;
+                    default:
+                        if (key != 0 || value == Keys.F12) return false;
+                        key = (uint)value;
+                        break;
+                }
+            }
+            return key != 0;
+        }
+
+        internal bool MatchesKeyMessage(Keys keyData)
+        {
+            uint modifiers, key;
+            if (!TryGetHotKey(out modifiers, out key)) return false;
+            uint actual = 0;
+            if ((keyData & Keys.Alt) != 0) actual |= 1;
+            if ((keyData & Keys.Control) != 0) actual |= 2;
+            if ((keyData & Keys.Shift) != 0) actual |= 4;
+            return modifiers == actual && key == (uint)(keyData & Keys.KeyCode);
+        }
+
         internal static Keys Normalize(Keys key)
         {
             switch (key) {
@@ -146,6 +176,8 @@ namespace FrameCutDesktop
     {
         private const int KeyboardLowLevel = 13;
         private const int InvokeCommand = 0x8021;
+        private const int HotKeyMessage = 0x0312;
+        private const int CaptureHotKey = 1, CancelHotKey = 2;
         internal static readonly int OpenMessage = Native.RegisterWindowMessage("FrameCut.Windows.Open");
         private delegate IntPtr HookProc(int code, IntPtr message, IntPtr keyboard);
         [DllImport("user32.dll", SetLastError = true, EntryPoint = "SetWindowsHookExW")]
@@ -153,6 +185,9 @@ namespace FrameCutDesktop
         [DllImport("user32.dll")] private static extern bool UnhookWindowsHookEx(IntPtr hook);
         [DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr msg, IntPtr data);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string name);
+        [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
+        [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr window, int id);
+        [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
 
         private readonly HookProc callback;
         private readonly Func<Command, bool> enabled;
@@ -169,6 +204,8 @@ namespace FrameCutDesktop
         private Action<Shortcut, bool> recorded;
         private Shortcut longest;
         private int recordingId;
+        private bool selecting, modal, captureRegistered, cancelRegistered;
+        internal bool CaptureAvailable { get { return captureRegistered || cancelRegistered || Registered; } }
 
         internal ShortcutWindow(ShortcutMap map, Func<Command, bool> enabled, Action<Command> execute, Action open)
         {
@@ -181,6 +218,7 @@ namespace FrameCutDesktop
             Native.ChangeWindowMessageFilterEx(Handle,(uint)ShelfClient.PinMessage,1,IntPtr.Zero);
             callback = HandleKeyboard;
             hook = SetWindowsHookEx(KeyboardLowLevel, callback, GetModuleHandle(null), 0);
+            UpdateNativeHotKeys();
         }
 
         internal bool Registered { get { return hook != IntPtr.Zero; } }
@@ -188,27 +226,62 @@ namespace FrameCutDesktop
 
         internal void Apply(ShortcutMap map)
         {
+            RemoveNativeHotKeys();
             this.map = map.Copy();
             matches = ShortcutMap.Entries.Where(e => map[e.Action].Count > 0)
                 .GroupBy(e => map[e.Action].Code)
                 .ToDictionary(g => g.Key, g => g.OrderBy(e => e.Group == "桌面" ? 1 : 0)
                     .Select(e => e.Action).ToArray(), StringComparer.Ordinal);
+            UpdateNativeHotKeys();
+        }
+
+        internal void SetCaptureContext(bool selecting, bool modal = false)
+        {
+            if (this.selecting == selecting && this.modal == modal) return;
+            this.selecting = selecting;
+            this.modal = modal;
+            UpdateNativeHotKeys();
+        }
+
+        private bool Register(int id, Command command)
+        {
+            uint modifiers, key;
+            return map[command].TryGetHotKey(out modifiers, out key)
+                && RegisterHotKey(Handle, id, modifiers | 0x4000, key); // MOD_NOREPEAT
+        }
+
+        private void RemoveNativeHotKeys()
+        {
+            if (captureRegistered) UnregisterHotKey(Handle, CaptureHotKey);
+            if (cancelRegistered) UnregisterHotKey(Handle, CancelHotKey);
+            captureRegistered = cancelRegistered = false;
+        }
+
+        private void UpdateNativeHotKeys()
+        {
+            if (Handle == IntPtr.Zero) return;
+            RemoveNativeHotKeys();
+            if (recorder != null || modal) return;
+            if (selecting) cancelRegistered = Register(CancelHotKey, Command.CancelCapture);
+            else captureRegistered = Register(CaptureHotKey, Command.Capture);
         }
 
         internal void Record(Form owner, Action<Shortcut, bool> update)
         {
-            StopRecording();
+            StopRecording(false);
             recorder = owner;
             recorded = update;
+            UpdateNativeHotKeys();
         }
 
-        internal void StopRecording()
+        internal void StopRecording(bool updateHotKeys = true)
         {
             recordingId++;
             recorder = null;
             recorded = null;
             longest = null;
             recordingDown.Clear();
+            if (updateHotKeys) UpdateNativeHotKeys();
         }
 
         private IntPtr HandleKeyboard(int code, IntPtr msg, IntPtr data)
@@ -226,6 +299,10 @@ namespace FrameCutDesktop
 
         private bool ProcessKey(Keys key, bool keyDown)
         {
+            // Key-up can arrive on another desktop during a lock or a UAC prompt.
+            // The event key is still in its previous state here, so only reconcile other keys.
+            if (keyDown && down.Count != 0)
+                down.RemoveWhere(other => other != key && (GetAsyncKeyState((int)other) & 0x8000) == 0);
             bool fresh = keyDown ? down.Add(key) : down.Remove(key);
             if (Native.IsForeground(recorder)) {
                 if (keyDown) {
@@ -244,6 +321,8 @@ namespace FrameCutDesktop
                 if (matches.TryGetValue(new Shortcut(down.ToArray()).Code, out commands)) {
                     foreach (Command command in commands) {
                         if (!enabled(command)) continue;
+                        if (command == Command.Capture && captureRegistered ||
+                            command == Command.CancelCapture && cancelRegistered) break;
                         // The hook returns immediately. Window actions run on the regular UI queue.
                         if (Native.PostMessage(Handle, InvokeCommand, new IntPtr((int)command), IntPtr.Zero)) swallowed.Add(key);
                         break;
@@ -264,7 +343,12 @@ namespace FrameCutDesktop
 
         protected override void WndProc(ref Message message)
         {
-            if (message.Msg==ShelfClient.PinMessage) {
+            if (message.Msg == HotKeyMessage) {
+                int id = message.WParam.ToInt32();
+                if (id == CaptureHotKey && captureRegistered && enabled(Command.Capture)) execute(Command.Capture);
+                if (id == CancelHotKey && cancelRegistered && enabled(Command.CancelCapture)) execute(Command.CancelCapture);
+                return;
+            } else if (message.Msg==ShelfClient.PinMessage) {
                 if(HistoryPin!=null)HistoryPin(unchecked((int)message.WParam.ToInt64()),unchecked((int)message.LParam.ToInt64()));
             } else if (message.Msg == InvokeCommand) {
                 Command command = (Command)message.WParam.ToInt32();
@@ -277,7 +361,8 @@ namespace FrameCutDesktop
 
         public void Dispose()
         {
-            StopRecording();
+            RemoveNativeHotKeys();
+            StopRecording(false);
             if (hook != IntPtr.Zero) UnhookWindowsHookEx(hook);
             DestroyHandle();
         }

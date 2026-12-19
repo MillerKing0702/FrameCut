@@ -171,6 +171,8 @@ namespace FrameCutDesktop
                     task.Settings.ExecutionTimeLimit = "PT0S";
                     task.Settings.DisallowStartIfOnBatteries = false;
                     task.Settings.StopIfGoingOnBatteries = false;
+                    task.Settings.RestartInterval = "PT1M";
+                    task.Settings.RestartCount = 3;
                     task.Triggers.Create(9).UserId = Sid;
                     dynamic action = task.Actions.Create(0);
                     action.Path = InstalledPath;

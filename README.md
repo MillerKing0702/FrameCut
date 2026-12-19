@@ -1,15 +1,19 @@
 # 一帧截图 · FrameCut
 
-一帧截图可以截取屏幕的一部分、用画笔标注，再把图片钉在屏幕上对照。Windows 版用快捷键截图，Android 版用悬浮按钮截图。两端都支持复制、保存和查看本机截图历史。
+一帧截图可以框选屏幕区域、标注图片、把图片或文字贴在屏幕上，也可以录制视频和 GIF。Windows 版用快捷键截图，Android 版用悬浮按钮截图。两端都能在中转站查看截图历史、收藏文件和分享文字。
 
 ## 下载和使用
 
-已发布的 **v1.0.0** 包含 Windows 和 Android 两端。本分支的 Windows 源码为 **1.2**，可按下文在本地构建。Android 为 **1.2**。
+**1.2** 支持在录制过程中移动和拉伸选区。输出分辨率由开录时的选区决定。更改宽高比时，画面等比缩放并补黑边。
 
 | 平台 | 下载 | 第一次截图 |
 | --- | --- | --- |
-| Windows 10 / 11（.NET Framework 4.8） | `FrameCut.exe` | 双击运行，按 F1，拖出选区。可以在设置中更换快捷键。 |
-| Android 10 及以上 | `FrameCut-1.0.0.apk` | 安装后打开应用，按系统提示授予权限，启用「悬浮截图」，点悬浮按钮并拖出选区。 |
+| Windows 10 / 11（.NET Framework 4.8） | [FrameCut-1.2.exe](https://github.com/MillerKing0702/FrameCut/releases/download/v1.2/FrameCut-1.2.exe) | 双击运行，按 F1，拖出选区。按 Esc 取消。可以在设置中更换快捷键。 |
+| Android 10 及以上 | [FrameCut-1.2.apk](https://github.com/MillerKing0702/FrameCut/releases/download/v1.2/FrameCut-1.2.apk) | 安装后按提示授权并启用「悬浮截图」。默认点一次侧边图标打开中转站，再点一次图标截图。 |
+
+**Android 1.2 已知问题**　如果自定义保存目录被移除、写入权限失效或存储空间不足，录制的视频或 GIF 可能无法保存，临时文件也会被清理。录制重要内容前，建议先确认剩余空间，使用默认目录或试录一小段并检查回放。
+
+[查看全部历史版本](https://github.com/MillerKing0702/FrameCut/releases)。Windows 1.1 系列按构建时间依次为 1.1.0、1.1.1、1.1，其中 1.1 是该系列的最后一版。Android 从 1.0.0 直接更新到 1.2。
 
 「保存」会写入系统图片目录和应用历史。「复制」会写入剪贴板并保留一份应用历史。历史默认保留 100 张，可在设置中调整。具体操作见 [Windows 使用说明](Windows/使用说明.txt) 和 [Android 使用说明](Android/使用说明.txt)。
 
@@ -17,10 +21,10 @@
 
 在 Windows 上打开 PowerShell，进入仓库根目录。
 
-**Windows** 需要 .NET Framework 4.8 及系统自带的 WinRT 元数据。运行以下命令，生成 `Windows/dist/FrameCut.exe`。
+**Windows** 需要 .NET Framework 4.8 及系统自带的 WinRT 元数据。运行以下命令，生成 `Windows/dist/FrameCut-1.2.exe`。
 
 ```powershell
-.\Windows\build.ps1
+.\Windows\build.ps1 -OutputExe .\Windows\dist\FrameCut-1.2.exe
 ```
 
 **Android** 需要 JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。设置 `JAVA_HOME` 和 `ANDROID_HOME` 后运行以下命令，生成 `Android/dist/FrameCut-1.2.apk`。
