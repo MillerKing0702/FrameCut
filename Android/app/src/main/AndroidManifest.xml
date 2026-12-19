@@ -50,6 +50,15 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps the user-enabled floating screenshot button and pinned images visible between screen capture sessions." />
         </service>
+        <service android:name=".AvoidanceService"
+            android:label="@string/avoidance_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/avoidance_service" />
+        </service>
         <provider
             android:name=".ImageProvider"
             android:authorities="app.framecut.images"

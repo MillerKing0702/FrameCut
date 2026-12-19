@@ -24,7 +24,8 @@ final class CapturePermissions {
     private static final int OVERLAY = 301;
     private static final int NOTIFICATIONS = 302;
     private static final int BATTERY = 303;
-    private static final int PROJECTION = 304;
+    private static final int AVOIDANCE = 304;
+    private static final int PROJECTION = 305;
     private final Activity activity;
     private final SharedPreferences preferences;
     private boolean bulk;
@@ -85,6 +86,7 @@ final class CapturePermissions {
             case OVERLAY: return Settings.canDrawOverlays(activity);
             case NOTIFICATIONS: return activity.getSystemService(NotificationManager.class).areNotificationsEnabled();
             case BATTERY: return allowsBackground(activity);
+            case AVOIDANCE: return !AvoidanceService.enabled(activity) || AvoidanceService.granted(activity);
             case PROJECTION: return CaptureService.hasProjection();
             default: return false;
         }
@@ -106,6 +108,10 @@ final class CapturePermissions {
                     } catch (RuntimeException e) {
                         activity.startActivityForResult(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS), step);
                     }
+                    break;
+                case AVOIDANCE:
+                    toast(L.pick("请选择「一帧截图 · 智能避障」并在系统中确认。","Select FrameCut · Smart avoidance and confirm in Settings."));
+                    activity.startActivityForResult(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), step);
                     break;
                 case PROJECTION:
                     activity.startActivityForResult(ProjectionConsentActivity.screenRequest(activity), step);
@@ -185,10 +191,33 @@ final class CapturePermissions {
                     if (granted(BATTERY)) openSetting(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
                     else if (waiting == 0) request(BATTERY);
                 });
+        android.widget.Switch avoid = new android.widget.Switch(activity);
+        avoid.setText(L.pick("智能避障","Smart avoidance"));
+        avoid.setTextColor(Ui.INK);
+        avoid.setTextSize(16);
+        avoid.setMinHeight(Ui.dp(activity, 46));
+        avoid.setChecked(AvoidanceService.enabled(activity));
+        rows.addView(avoid, new LinearLayout.LayoutParams(-1,-2));
+        TextView hint = Ui.text(activity, "", 13, Ui.MUTED);
+        rows.addView(hint, new LinearLayout.LayoutParams(-1,-2));
+        updateAvoidanceHint(hint, avoid.isChecked());
+        avoid.setOnCheckedChangeListener((view,on) -> {
+            AvoidanceService.setEnabled(activity,on);
+            updateAvoidanceHint(hint,on);
+        });
         if ("vivo".equalsIgnoreCase(Build.MANUFACTURER) || "iqoo".equalsIgnoreCase(Build.BRAND)) {
             addRow(L.pick("OriginOS 后台设置","OriginOS background settings"), L.pick("在系统应用详情中管理","Manage in system app settings"), L.pick("打开","Open"),
                     () -> openSetting(appSetting(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)));
         }
+    }
+
+    private void updateAvoidanceHint(TextView hint, boolean enabled) {
+        String state = !enabled ? L.pick("已关闭，不申请无障碍权限。","Off. Accessibility will not be requested.")
+                : AvoidanceService.granted(activity) ? L.pick("已授权，悬浮按钮可自动让位。","Granted. The floating button can move aside.")
+                : L.pick("等待授权。点「一键申请」，在系统无障碍设置中选择「一帧截图 · 智能避障」。",
+                        "Pending. Tap Grant permissions, then choose FrameCut · Smart avoidance in accessibility settings.");
+        hint.setText(state+"\n"+L.pick("系统授权允许访问窗口内容。仅使用控件位置和可点击状态，不读取文字、不代替点击、不联网。关闭即停用。部分游戏或视频按钮可能无法识别。",
+                "Accessibility allows window access. Only control geometry and interaction state are used. No text reading, clicks or network access. Turning this off stops the service. Some game or video controls may not be detectable."));
     }
 
     private void manageProjection() {

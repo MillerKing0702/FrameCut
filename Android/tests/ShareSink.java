@@ -8,6 +8,22 @@ import java.io.InputStream;
 import java.security.MessageDigest;
 public final class ShareSink extends Activity {
     public void onCreate(Bundle state){super.onCreate(state);TextView result=new TextView(this);setContentView(result);
+        if(getIntent().getBooleanExtra("avoidanceFixture",false)){
+            android.widget.FrameLayout stage=new android.widget.FrameLayout(this);
+            android.widget.Button obstacle=new android.widget.Button(this);
+            obstacle.setText("Target");
+            final int side=(int)(getResources().getDisplayMetrics().density*64);
+            android.widget.FrameLayout.LayoutParams params=new android.widget.FrameLayout.LayoutParams(side,side,
+                    android.view.Gravity.RIGHT|android.view.Gravity.CENTER_VERTICAL);
+            params.topMargin=side/2;
+            stage.addView(obstacle,params);
+            android.widget.Button toggle=new android.widget.Button(this);
+            toggle.setText("Toggle obstacle");
+            toggle.setOnClickListener(v->obstacle.setVisibility(obstacle.isShown()?android.view.View.INVISIBLE:android.view.View.VISIBLE));
+            stage.addView(toggle,new android.widget.FrameLayout.LayoutParams(-2,side,
+                    android.view.Gravity.LEFT|android.view.Gravity.CENTER_VERTICAL));
+            setContentView(stage);return;
+        }
         if(getIntent().getBooleanExtra("recordingBands",false)){
             setContentView(new android.view.View(this){
                 final android.graphics.Paint paint=new android.graphics.Paint();

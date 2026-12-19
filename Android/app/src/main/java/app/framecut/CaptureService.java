@@ -425,6 +425,38 @@ public final class CaptureService extends Service {
         return params;
     }
 
+    // Avoidance is transient. Only explicit drags ever write to the position preferences.
+    private boolean adjustedByAvoidance;
+    AvoidanceService.Target avoidanceTarget() {
+        if (!running || screenBlocked || !canShowOnScreen() || bubble == null || !bubble.isAttachedToWindow()
+                || draggingBubble || bubbleMenu != null || shelf != null || opening || editor != null
+                || recorder != null || startingRecord || awaitingConsent
+                || (bubbleAnimation != null && bubbleAnimation.isRunning())) return null;
+        Rect range = bubbleRange(lastBubbleArea);
+        int top = range.top+Math.round(range.height()*CropCanvas.clamp(positions().getFloat("y",0.54f),0f,1f));
+        Rect icon = new Rect(bubbleLeft,bubbleParams.y,bubbleLeft+bubbleParams.width,bubbleParams.y+bubbleParams.height);
+        return new AvoidanceService.Target(icon, range, top, Ui.dp(overlayContext, 5));
+    }
+
+    void avoidButtons(AvoidanceService.Target result) {
+        AvoidanceService.Target current = avoidanceTarget();
+        if (current == null || !AvoidanceService.enabled(this) || !result.range.equals(current.range)
+                || !result.icon.equals(current.icon) || result.preferred != current.preferred) return;
+        int y = result.position();
+        if (y == bubbleParams.y) return;
+        adjustedByAvoidance = y != result.preferred;
+        bubbleParams.y = y;
+        windows.updateViewLayout(bubble, bubbleParams);
+    }
+
+    void resetAvoidance() {
+        if (adjustedByAvoidance && bubble != null && !draggingBubble) {
+            stopBubbleAnimation();
+            restoreBubblePosition();
+        }
+        adjustedByAvoidance = false;
+    }
+
     private void showBubble() {
         if (!running || screenBlocked || bubble != null || editor != null || opening || recorder!=null||startingRecord) return;
         ImageButton button = new ImageButton(overlayContext);
@@ -457,6 +489,7 @@ public final class CaptureService extends Service {
         try {
             windows.addView(button, bubbleParams);
             bubble = button;
+            AvoidanceService.attach(this);
             scheduleDisplayCheck();
             updateBubbleImage();
             refreshBubbleLabel();
@@ -498,6 +531,11 @@ public final class CaptureService extends Service {
             bubble.setAlpha(fromAlpha + (targetAlpha - fromAlpha) * fraction);
             updateBubbleImage();
             windows.updateViewLayout(bubble, bubbleParams);
+        });
+        bubbleAnimation.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(android.animation.Animator animation) {
+                if (bubble != null && !draggingBubble) AvoidanceService.refresh();
+            }
         });
         bubbleAnimation.start();
     }
@@ -579,6 +617,7 @@ public final class CaptureService extends Service {
     private void restoreBubblePosition() { restoreBubblePosition(bubbleWorkspace()); }
 
     private void restoreBubblePosition(Rect workspace) {
+        adjustedByAvoidance = false;
         lastBubbleArea.set(workspace);
         Rect range = bubbleRange(workspace);
         SharedPreferences saved = positions();
@@ -588,6 +627,7 @@ public final class CaptureService extends Service {
             bubble.setAlpha(bubbleDocked ? DOCKED_ALPHA : 1f);
             updateBubbleImage();
             windows.updateViewLayout(bubble, bubbleParams);
+            AvoidanceService.refresh();
         }
     }
 
@@ -610,6 +650,7 @@ public final class CaptureService extends Service {
         dismissRail();
         if(shelf==null)return;try{windows.removeViewImmediate(shelf);}catch(IllegalArgumentException ignored){}shelf=null;
         refreshBubbleLabel();scheduleBubbleDock();
+        AvoidanceService.refresh();
     }
     private void fitShelf(){
         if(shelf==null)return;Rect a=overlayWorkspace();SharedPreferences p=Library.prefs(this);
@@ -1061,8 +1102,10 @@ public final class CaptureService extends Service {
         main.removeCallbacks(dockBubble);
         stopBubbleAnimation();
         if (bubble == null) return;
+        AvoidanceService.detach(this);
         windows.removeViewImmediate(bubble);
         bubble = null;
+        adjustedByAvoidance = false;
         draggingBubble = false;
     }
 
@@ -1254,6 +1297,7 @@ public final class CaptureService extends Service {
             range = bubbleRange(workspace);
             move(view, event.getRawX(index), event.getRawY(index));
             if (dragged) {
+                adjustedByAvoidance = false;
                 positions().edit()
                         .putFloat("x", (bubbleLeft - range.left) / (float) Math.max(1, range.width()))
                         .putFloat("y", (bubbleParams.y - range.top) / (float) Math.max(1, range.height()))
@@ -1267,6 +1311,7 @@ public final class CaptureService extends Service {
                 restoreBubblePosition();
             }
             scheduleBubbleDock();
+            AvoidanceService.refresh();
         }
 
         private void move(View view, float x, float y) {

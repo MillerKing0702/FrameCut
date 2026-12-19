@@ -1,1 +1,5 @@
-<resources><string name="app_name">FrameCut</string></resources>
+<resources>
+    <string name="app_name">FrameCut</string>
+    <string name="avoidance_label">FrameCut · Smart avoidance</string>
+    <string name="avoidance_description">Moves the floating capture button away from controls. Uses control bounds only while the button is visible. Does not read text, click controls or use the network. Turn off in Permissions and background.</string>
+</resources>

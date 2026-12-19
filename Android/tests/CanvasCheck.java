@@ -33,9 +33,28 @@ public final class CanvasCheck extends Instrumentation {
         Bundle report=new Bundle();AtomicReference<Throwable> failure=new AtomicReference<>();
         runOnMainSync(()->{try{check();}catch(Throwable e){failure.set(e);}});
         if(failure.get()==null)runOnMainSync(()->{try{checkTextInk();}catch(Throwable e){failure.set(e);}});
-        if(failure.get()==null)try{checkRepeat();checkStorage();}catch(Throwable e){failure.set(e);}
-        report.putString("stream",failure.get()==null?"PASS: transparent text capture and editable restore, brush, mosaic, four edges, tap, hold, release, cancel, detach, failed export retry and import cleanup":"FAIL: "+android.util.Log.getStackTraceString(failure.get()));
+        if(failure.get()==null)try{checkRepeat();checkStorage();checkAvoidance();}catch(Throwable e){failure.set(e);}
+        report.putString("stream",failure.get()==null?"PASS: transparent text capture and editable restore, brush, mosaic, four edges, tap, hold, release, cancel, detach, failed export retry, import cleanup and button avoidance":"FAIL: "+android.util.Log.getStackTraceString(failure.get()));
         finish(failure.get()==null?Activity.RESULT_OK:Activity.RESULT_CANCELED,report);
+    }
+
+    private void checkAvoidance() throws Exception {
+        Class<?> cls=Class.forName("app.framecut.AvoidanceService$Target",true,getTargetContext().getClassLoader());
+        Constructor<?> ctor=cls.getDeclaredConstructor(Rect.class,Rect.class,int.class,int.class);
+        ctor.setAccessible(true);
+        Rect icon=new Rect(950,440,1000,540),range=new Rect(0,0,900,900);
+        Object model=ctor.newInstance(icon,range,440,10);
+        Method add=method(cls,"add",Rect.class),pos=method(cls,"position");
+        add.invoke(model,new Rect(0,0,1000,1000));
+        add.invoke(model,new Rect(0,420,300,540));
+        require((int)pos.invoke(model)==440,"ignore background and other edge");
+        add.invoke(model,new Rect(930,440,1000,540));
+        require((int)pos.invoke(model)==330,"prefer up on tie");
+        add.invoke(model,new Rect(900,300,1000,430));
+        require((int)pos.invoke(model)==550,"avoid multiple buttons and choose nearest");
+        Object atTop=ctor.newInstance(new Rect(0,0,50,100),range,0,10);
+        add.invoke(atTop,new Rect(0,0,100,110));
+        require((int)pos.invoke(atTop)==120,"move down at top");
     }
 
     // Test in a private subdirectory with isolated preferences, never a user's library.

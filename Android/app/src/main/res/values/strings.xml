@@ -1,1 +1,5 @@
-<resources><string name="app_name">一帧截图</string></resources>
+<resources>
+    <string name="app_name">一帧截图</string>
+    <string name="avoidance_label">一帧截图 · 智能避障</string>
+    <string name="avoidance_description">让悬浮截图按钮避开可点击控件。仅在按钮可见时依据控件位置调整，不读取文字、不代替点击、不联网。可在一帧截图的「权限与后台」中关闭。</string>
+</resources>
