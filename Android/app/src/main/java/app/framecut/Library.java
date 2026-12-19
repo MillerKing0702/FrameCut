@@ -37,14 +37,7 @@ final class Library {
         JSONArray a=new JSONArray();try{for(Item i:all)a.put(new JSONObject().put("v",i.value).put("n",i.name).put("t",i.type));}
         catch(JSONException e){throw new IllegalStateException(e);}
         c.getSharedPreferences("favorites",0).edit().putString("items",a.toString()).apply();
-        if(!add&&!item.text()){
-            boolean outputFolder=false;for(String name:new String[]{"photoTree","videoTree","gifTree"})if(item.value.equals(prefs(c).getString(name,"")))outputFolder=true;
-            if(!outputFolder)for(UriPermission permission:c.getContentResolver().getPersistedUriPermissions()){
-                if(permission.getUri().equals(item.uri())&&permission.isReadPermission())try{
-                    c.getContentResolver().releasePersistableUriPermission(item.uri(),Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                }catch(SecurityException ignored){}
-            }
-        }
+        if (!add && !item.text() && !LibraryStorage.imported(c,item)) LibraryStorage.releaseLater(c,item.uri());
         Shots.announce(c);
     }
     static Item history(Context c,File f){return new Item(Shots.uri(c,f).toString(),Shots.displayName(f),Shots.MIME);}

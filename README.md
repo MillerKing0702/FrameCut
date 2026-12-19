@@ -4,12 +4,18 @@
 
 ## 下载和使用
 
-**1.2** 支持在录制过程中移动和拉伸选区。输出分辨率由开录时的选区决定。更改宽高比时，画面等比缩放并补黑边。
+本分支为 **1.2.1**。两端的 GIF 录制与导出先比较原始像素，再为变化区域分配颜色，减少偏色、细节消失和背景闪烁。Android 的悬浮图标在旋转后重新贴边，切换深浅色时可继续录制。
+
+下表指向已发布的 1.2 安装包。使用下方构建命令可生成本分支版本。
+
+两端均支持在录制过程中移动和拉伸选区。输出分辨率由开录时的选区决定。更改宽高比时，画面等比缩放并补黑边。
 
 | 平台 | 下载 | 第一次截图 |
 | --- | --- | --- |
 | Windows 10 / 11（.NET Framework 4.8） | [FrameCut-1.2.exe](https://github.com/MillerKing0702/FrameCut/releases/download/v1.2/FrameCut-1.2.exe) | 双击运行，按 F1，拖出选区。按 Esc 取消。可以在设置中更换快捷键。 |
 | Android 10 及以上 | [FrameCut-1.2.apk](https://github.com/MillerKing0702/FrameCut/releases/download/v1.2/FrameCut-1.2.apk) | 安装后按提示授权并启用「悬浮截图」。默认点一次侧边图标打开中转站，再点一次图标截图。 |
+
+**Android 1.2.1 保存失败时**　已完成编码的文件保留在应用内。点首页「待保存」重试或另存到系统相册。设置中可清理没有收藏引用的导入副本。
 
 **Android 1.2 已知问题**　如果自定义保存目录被移除、写入权限失效或存储空间不足，录制的视频或 GIF 可能无法保存，临时文件也会被清理。录制重要内容前，建议先确认剩余空间，使用默认目录或试录一小段并检查回放。
 
@@ -21,13 +27,13 @@
 
 在 Windows 上打开 PowerShell，进入仓库根目录。
 
-**Windows** 需要 .NET Framework 4.8 及系统自带的 WinRT 元数据。运行以下命令，生成 `Windows/dist/FrameCut-1.2.exe`。
+**Windows** 需要 .NET Framework 4.8 及系统自带的 WinRT 元数据。运行以下命令，生成 `Windows/dist/FrameCut-1.2.1.exe`。
 
 ```powershell
-.\Windows\build.ps1 -OutputExe .\Windows\dist\FrameCut-1.2.exe
+.\Windows\build.ps1 -OutputExe .\Windows\dist\FrameCut-1.2.1.exe
 ```
 
-**Android** 需要 JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。设置 `JAVA_HOME` 和 `ANDROID_HOME` 后运行以下命令，生成 `Android/dist/FrameCut-1.2.apk`。
+**Android** 需要 JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。设置 `JAVA_HOME` 和 `ANDROID_HOME` 后运行以下命令，生成 `Android/dist/FrameCut-1.2.1.apk`。
 
 ```powershell
 .\Android\build.ps1

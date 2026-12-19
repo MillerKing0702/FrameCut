@@ -11,9 +11,9 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("一帧截图")]
 [assembly: AssemblyProduct("FrameCut for Windows")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyInformationalVersion("1.2")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.1.0")]
+[assembly: AssemblyInformationalVersion("1.2.1")]
+[assembly: AssemblyFileVersion("1.2.1.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace FrameCutDesktop

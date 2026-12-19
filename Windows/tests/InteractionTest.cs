@@ -329,6 +329,8 @@ class InteractionTest {
     [STAThread] public static int Main(string[] args){
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
         try {
+            GifColorTest.Run();
+            if(Environment.GetEnvironmentVariable("FRAMECUT_GIF_ONLY")=="1")return 0;
             if(Environment.GetEnvironmentVariable("FRAMECUT_LONG_RECORD_TEST")=="1" || Environment.GetEnvironmentVariable("FRAMECUT_RECORD_ONLY")=="1"){RecordingTest.Run();return 0;}
             CaptureShortcutTest.Run();
             if(Environment.GetEnvironmentVariable("FRAMECUT_SHORTCUT_ONLY")=="1")return 0;

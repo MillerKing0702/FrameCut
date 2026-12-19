@@ -149,6 +149,13 @@ public final class MainActivity extends Activity {
                 }).show();
             }else startActivity(new Intent(this,LibraryActivity.class).putExtra("page",name.equals(L.pick("相册","Albums"))?"album":"favorites"));});
         }
+        pendingRecordings = Ui.action(this, "", Ui.GREEN, 0xffe2efe6);
+        pendingRecordings.setOnClickListener(v -> PendingRecordings.show(this));
+        pendingRecordings.setVisibility(View.GONE);
+        LinearLayout.LayoutParams pendingLayout = new LinearLayout.LayoutParams(-1, -2);
+        pendingLayout.setMargins(dp(20),0,dp(20),dp(4));
+        root.addView(pendingRecordings, pendingLayout);
+
         LinearLayout historyHeader = new LinearLayout(this);
         historyHeader.setGravity(Gravity.CENTER_VERTICAL);
         historyHeader.setPadding(dp(20), dp(18), dp(20), dp(12));
@@ -324,6 +331,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);showRequestedHistory(intent);}
     private boolean homeEnglish;
+    private TextView pendingRecordings;
     private String pendingTool;
     private void refresh() {
         boolean running = CaptureService.isRunning();
@@ -341,6 +349,9 @@ public final class MainActivity extends Activity {
             status.setText(L.pick("正在录制","Recording"));captureAction.setText(L.pick("停止录制","Stop recording"));
             captureControl.setContentDescription(L.pick("停止录制","Stop recording"));
         }
+        int waiting = PendingRecordings.list(this).length;
+        pendingRecordings.setVisibility(waiting > 0 ? View.VISIBLE : View.GONE);
+        if (waiting > 0) pendingRecordings.setText(L.pick("待保存 · ","Pending · ") + waiting + L.pick(" 份录制，点击重试"," recordings — tap to retry"));
         File[] files = Shots.list(this);
         adapter.replace(files);
         count.setText(files.length + " / " + Shots.limit(this));

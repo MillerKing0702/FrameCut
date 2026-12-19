@@ -1,105 +1,167 @@
 using System;
 using System.Drawing;
-using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 
 namespace FrameCutDesktop
 {
-    // Encode one change at a time. No WPF/GDI animation frame collection accumulates over a long recording.
+    // The same palette and delta rules apply to live recordings and exported clips.
     internal sealed class GifRecordingWriter : IRecordingWriter
     {
         private readonly BinaryWriter output;
-        private readonly Size size;
-        private IntPtr previous;
-        private byte[] pending;
-        private int left,top;
-        private long firstTick,lastTick;
-        private bool started,finished;
-        internal GifRecordingWriter(Stream stream,Size size){
-            if(size.Width>65535||size.Height>65535)throw new ArgumentOutOfRangeException("size");
-            this.size=size;output=new BinaryWriter(stream,Encoding.ASCII,true);
-            output.Write(Encoding.ASCII.GetBytes("GIF89a"));Word(size.Width);Word(size.Height);
+        private readonly GifPixels frame;
+        private readonly int w;
+        private readonly int[] current;
+        private GCHandle pin;
+        private readonly int[] keys = new int[8192], codes = new int[8192];
+        private readonly byte[] block = new byte[256];
+        private int used, bits, bitCount;
+        private long delayPos = -1, startCs, endCs;
+        private bool finished;
+        private const long Centisecond = TimeSpan.TicksPerMillisecond * 10;
+
+        internal GifRecordingWriter(Stream stream, Size size)
+        {
+            if (size.Width < 1 || size.Height < 1 || size.Width > 65535 || size.Height > 65535)
+                throw new ArgumentOutOfRangeException("size");
+            if (!stream.CanSeek) throw new ArgumentException("GIF output must support seeking.");
+            w = size.Width;
+            frame = new GifPixels(w, size.Height);
+            current = new int[checked(w*size.Height)];
+            output = new BinaryWriter(stream, Encoding.ASCII, true);
+            output.Write(Encoding.ASCII.GetBytes("GIF89a"));
+            Word(w); Word(size.Height);
             output.Write(new byte[]{0xf0,0,0,0,0,0,255,255,255,0x21,0xff,11});
-            output.Write(Encoding.ASCII.GetBytes("NETSCAPE2.0"));output.Write(new byte[]{3,1,0,0,0});
-            previous=Marshal.AllocHGlobal(checked(size.Width*size.Height*4));
+            output.Write(Encoding.ASCII.GetBytes("NETSCAPE2.0"));
+            output.Write(new byte[]{3,1,0,0,0});
+            pin = GCHandle.Alloc(current, GCHandleType.Pinned);
         }
-        private void Word(int n){output.Write((ushort)n);}
-        private Rectangle Changed(RegionFrames frame){
-            int stride=size.Width*4;
-            if(!started)return new Rectangle(Point.Empty,size);
-            if(RegionFrames.memcmp(frame.Pixels,previous,(UIntPtr)(uint)frame.Bytes)==0)return Rectangle.Empty;
-            int minX=size.Width,maxX=0,minY=size.Height,maxY=0;
-            for(int y=0;y<size.Height;y++){
-                IntPtr a=IntPtr.Add(frame.Pixels,y*stride), b=IntPtr.Add(previous,y*stride);
-                if(RegionFrames.memcmp(a,b,(UIntPtr)(uint)stride)==0)continue;
-                minY=Math.Min(minY,y);maxY=y+1;
-                int x=0;
-                while(x<minX){
-                    int count=Math.Min(32,minX-x);
-                    if(RegionFrames.memcmp(IntPtr.Add(a,x*4),IntPtr.Add(b,x*4),(UIntPtr)(uint)(count*4))!=0){minX=x;break;}
-                    x+=count;
-                }
-                x=size.Width;
-                while(x>maxX){
-                    int count=Math.Min(32,x-maxX);
-                    if(RegionFrames.memcmp(IntPtr.Add(a,(x-count)*4),IntPtr.Add(b,(x-count)*4),(UIntPtr)(uint)(count*4))!=0){maxX=x;break;}
-                    x-=count;
-                }
-                RegionFrames.Copy(b,a,(UIntPtr)(uint)stride);
+
+        private void Word(int n) { output.Write((ushort)n); }
+        private void Delay(long cs)
+        {
+            if (delayPos < 0) return;
+            long pos = output.BaseStream.Position;
+            output.BaseStream.Position = delayPos;
+            Word((int)Math.Max(1, cs-startCs));
+            output.BaseStream.Position = pos;
+        }
+
+        private void Control(long cs, bool transparent)
+        {
+            Delay(cs);
+            delayPos = output.BaseStream.Position + 4;
+            startCs = cs;
+            output.Write(new byte[]{0x21,0xf9,4,(byte)(transparent?5:4)});
+            Word(1); Word(0);
+            output.Write((byte)0x2c);
+        }
+
+        private void Extend(long cs)
+        {
+            while (delayPos >= 0 && cs-startCs > 65535) {
+                Control(startCs+65535, true);
+                Word(0); Word(0); Word(1); Word(1);
+                output.Write(new byte[]{0,2,2,0x44,1,0});
             }
-            return Rectangle.FromLTRB(minX,minY,maxX,maxY);
         }
-        public void Write(RegionFrames frame,long start,long duration){
-            Rectangle change=Changed(frame);
-            if(!change.IsEmpty){
-                FlushPending();
-                using(var encoded=new MemoryStream()){
-                    if(change.Size==size)frame.Image.Save(encoded,ImageFormat.Gif);
-                    else using(var part=frame.Image.Clone(change,PixelFormat.Format24bppRgb))part.Save(encoded,ImageFormat.Gif);
-                    pending=encoded.ToArray();
+
+        public void Write(RegionFrames source, long start, long duration)
+        {
+            long cs = (start+Centisecond/2)/Centisecond;
+            endCs = (start+duration+Centisecond/2)/Centisecond;
+            Extend(cs);
+            if (delayPos >= 0 && RegionFrames.memcmp(source.Pixels, pin.AddrOfPinnedObject(),
+                    (UIntPtr)(uint)source.Bytes) == 0) return;
+            Marshal.Copy(source.Pixels, current, 0, current.Length);
+            if (!frame.Update(current)) return;
+            Control(cs, frame.transparent);
+            Word(frame.left); Word(frame.top);
+            Word(frame.right-frame.left); Word(frame.bottom-frame.top);
+            output.Write((byte)(0x80 | (frame.depth-1)));
+            for (int i = 0; i < (1 << frame.depth); i++) {
+                int c = frame.palette[i];
+                output.Write((byte)(c >> 16)); output.Write((byte)(c >> 8)); output.Write((byte)c);
+            }
+            int depth = Math.Max(2, frame.depth);
+            output.Write((byte)depth);
+            Compress(depth);
+        }
+
+        private void Compress(int depth) {
+            int clear = 1 << depth, next = clear + 2, width = depth + 1;
+            int prefix = -1;
+            bits = bitCount = used = 0;
+            for (int i = 0; i < keys.Length; i++) keys[i] = -1;
+            Code(clear, width);
+            for (int y = frame.top; y < frame.bottom; y++) {
+                int end = y*w + frame.right;
+                for (int p = y*w + frame.left; p < end; p++) {
+                    int k = frame.indices[p] & 255;
+                    if (prefix < 0) { prefix = k; continue; }
+                    int key = (prefix << 8) | k;
+                    int slot = (int)(unchecked((uint)key * 0x9e3779b9u) >> 19);
+                    while (keys[slot] != -1 && keys[slot] != key) slot = (slot + 1) & 8191;
+                    if (keys[slot] == key) { prefix = codes[slot]; continue; }
+                    Code(prefix, width);
+                    if (next == (1 << width) && width < 12) width++;
+                    if (next < 4096) {
+                        keys[slot] = key;
+                        codes[slot] = next++;
+                    } else {
+                        Code(clear, width);
+                        for (int i = 0; i < keys.Length; i++) keys[i] = -1;
+                        next = clear + 2;
+                        width = depth + 1;
+                    }
+                    prefix = k;
                 }
-                if(!started)RegionFrames.Copy(previous,frame.Pixels,(UIntPtr)(uint)frame.Bytes);
-                started=true;left=change.Left;top=change.Top;firstTick=start;
             }
-            lastTick=start+duration;
-            // Keep static footage compact and progressively written, even when a screen sits still for hours.
-            if(lastTick-firstTick>=TimeSpan.TicksPerSecond*5)FlushPending();
+            Code(prefix, width);
+            if (next == (1 << width) && width < 12) width++;
+            Code(clear + 1, width);
+            if (bitCount > 0) Put(bits);
+            FlushBlock();
+            output.Write((byte)0);
         }
-        private void Control(int delay,bool transparent){
-            output.Write(new byte[]{0x21,0xf9,4,(byte)(transparent?5:4)});Word(delay);output.Write((ushort)0);
-        }
-        private void NoChange(int delay){
-            Control(delay,true);output.Write((byte)0x2c);Word(0);Word(0);Word(1);Word(1);
-            output.Write(new byte[]{0,2,2,0x44,0x01,0});
-        }
-        private void ImageBlock(byte[] gif,int delay){
-            // Convert the single image's global palette to a local palette in the animation.
-            int flags=gif[10],palette=13,colors=(flags&0x80)!=0 ? 3*(2<<(flags&7)):0;
-            int pos=13+colors;
-            while(pos<gif.Length && gif[pos]==0x21){
-                pos+=2;while(gif[pos]!=0)pos+=1+gif[pos];pos++;
+
+        private void Code(int value, int width) {
+            bits |= value << bitCount;
+            bitCount += width;
+            while (bitCount >= 8) {
+                Put(bits);
+                bits >>= 8;
+                bitCount -= 8;
             }
-            if(pos+10>=gif.Length||gif[pos]!=0x2c)throw new InvalidDataException("GIF encoder returned no image.");
-            int local=gif[pos+9],data=pos+10;
-            if((local&0x80)!=0){flags=local;palette=data;colors=3*(2<<(local&7));data+=colors;}
-            if(colors==0)throw new InvalidDataException("GIF encoder returned no palette.");
-            Control(delay,false);output.Write((byte)0x2c);Word(left);Word(top);
-            output.Write(gif,pos+5,4);output.Write((byte)(0x80|(local&0x40)|(flags&7)));output.Write(gif,palette,colors);
-            int end=data+1;while(gif[end]!=0)end+=1+gif[end];output.Write(gif,data,end-data+1);
         }
-        private void FlushPending(){
-            if(!started||lastTick<=firstTick)return;
-            const long cs=TimeSpan.TicksPerMillisecond*10;
-            long delay=(lastTick+cs/2)/cs-(firstTick+cs/2)/cs;
-            if(delay<=0 && pending==null)return;
-            int chunk=(int)Math.Min(65535,Math.Max(1,delay));
-            if(pending!=null)ImageBlock(pending,chunk);else NoChange(chunk);
-            delay-=chunk;while(delay>0){chunk=(int)Math.Min(65535,delay);NoChange(chunk);delay-=chunk;}
-            pending=null;firstTick=lastTick;
+
+        private void Put(int value) {
+            block[++used] = (byte)value;
+            if (used == 255) FlushBlock();
         }
-        public void Finish(){if(finished)return;FlushPending();output.Write((byte)0x3b);output.Flush();finished=true;}
-        public void Dispose(){if(previous!=IntPtr.Zero){Marshal.FreeHGlobal(previous);previous=IntPtr.Zero;}output.Dispose();}
+
+        private void FlushBlock() {
+            if (used == 0) return;
+            block[0] = (byte)used;
+            output.Write(block, 0, used+1);
+            used = 0;
+        }
+
+        public void Finish()
+        {
+            if (finished) return;
+            Extend(endCs);
+            Delay(endCs);
+            output.Write((byte)0x3b);
+            output.Flush();
+            finished = true;
+        }
+
+        public void Dispose()
+        {
+            if (pin.IsAllocated) pin.Free();
+            output.Dispose();
+        }
     }
 }

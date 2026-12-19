@@ -108,7 +108,7 @@ final class MobileRecording {
         bitmap.getPixels(pixels,0,w,0,0,w,h);return true;
     }
     private void prepare()throws Exception{
-        temp=File.createTempFile("region-",".partial",context.getCacheDir());int w=area.width(),h=area.height();
+        temp=PendingRecordings.create(context);int w=area.width(),h=area.height();
         if(gif){ext="gif";animation=new GifFile(temp,w,h);return;}
         if((w&1)==0&&(h&1)==0)try{video=new AvcVideo(temp,w,h);ext="mp4";return;}catch(Exception ignored){}
         video=new MjpegVideo(temp,w,h);ext="mkv";
@@ -123,8 +123,10 @@ final class MobileRecording {
             if(count==0)throw new IOException(L.pick("没有可保存的画面","No captured frames"));
             if(animation!=null){animation.finish(ms);animation.close();animation=null;}
             if(video!=null){video.finish(ms*1000);video.close();video=null;}
-            result=publish(context,temp,ext);detail=Library.prefs(context).getBoolean("autoFav",true)?L.pick("已保存并收藏","Saved and favorited"):L.pick("已保存","Saved");
-            if(captureWarning!=null)detail=captureWarning;
+            File complete=temp;temp=null; // From here on, only the outbox can remove the completed recording.
+            PendingRecordings.Result saved=PendingRecordings.complete(context,complete,ext);
+            result=saved.uri;detail=saved.message;
+            if(captureWarning!=null&&result!=null)detail=captureWarning;
         }catch(Exception|OutOfMemoryError e){detail=L.pick("录制未完成：","Recording incomplete: ")+(e.getMessage()==null?L.pick("设备编码失败","Encoder failed"):e.getMessage());}
         finally{
             try{if(video!=null)video.close();if(animation!=null)animation.close();}catch(Exception ignored){}
@@ -133,7 +135,7 @@ final class MobileRecording {
         final Uri uri=result;final String message=detail;main.post(()->done.finish(uri,message));
     }
     static Uri output(Context c,String name,String mime,boolean videos,String tree)throws IOException{
-        String dir=Library.prefs(c).getString(tree,"");
+        String dir=tree==null?"":Library.prefs(c).getString(tree,"");
         if(!dir.isEmpty()){
             Uri picked=Uri.parse(dir);Uri parent=DocumentsContract.buildDocumentUriUsingTree(picked,DocumentsContract.getTreeDocumentId(picked));
             Uri file=DocumentsContract.createDocument(c.getContentResolver(),parent,mime,name);
@@ -145,16 +147,22 @@ final class MobileRecording {
         if(uri==null)throw new IOException(L.pick("媒体库无法创建文件","Media library could not create the file"));return uri;
     }
     static void ready(Context c,Uri uri){if("media".equals(uri.getAuthority())){ContentValues cv=new ContentValues();cv.put("is_pending",0);if(c.getContentResolver().update(uri,cv,null,null)!=1)throw new IllegalStateException(L.pick("无法发布媒体文件","Cannot publish the media file"));}}
-    static Uri publish(Context c,File f,String ext)throws IOException{
+    static PendingRecordings.Result publish(Context c,File f,String ext,boolean album)throws IOException{
         boolean gif="gif".equals(ext);String mime=gif?"image/gif":"mp4".equals(ext)?"video/mp4":"video/x-matroska";
-        String name="FrameCut_"+System.currentTimeMillis()+"."+ext;
-        Uri uri=output(c,name,mime,!gif,gif?"gifTree":"videoTree");boolean ok=false;
+        String name=f.getName();
+        Uri uri=output(c,name,mime,!gif,album?null:(gif?"gifTree":"videoTree"));boolean ok=false;
         try{try(InputStream in=new FileInputStream(f);OutputStream out=c.getContentResolver().openOutputStream(uri)){
                 if(out==null)throw new IOException(L.pick("无法写入保存位置","Cannot write to this location"));Library.copy(in,out);}
             ready(c,uri);ok=true;
         }finally{if(!ok)try{c.getContentResolver().delete(uri,null,null);}catch(RuntimeException ignored){}}
-        if(Library.prefs(c).getBoolean("autoFav",true))Library.change(c,new Library.Item(uri.toString(),name,mime),true);
-        Shots.announce(c);return uri;
+        String message=L.pick("已保存","Saved");
+        if(Library.prefs(c).getBoolean("autoFav",true))try{
+            Library.change(c,new Library.Item(uri.toString(),name,mime),true);
+            message=L.pick("已保存并收藏","Saved and favorited");
+        }catch(RuntimeException|OutOfMemoryError ignored){
+            message=L.pick("文件已保存，自动收藏失败","Saved, but could not favorite");
+        }
+        return new PendingRecordings.Result(uri,message);
     }
     static void clipDialog(Activity a,Library.Item source){
         LinearLayout panel=Ui.stack(a);EditText from=new EditText(a),to=new EditText(a);
@@ -172,7 +180,7 @@ final class MobileRecording {
                         long begin=(long)(start*1000),finish=end==-1?duration:Math.min(duration,(long)(end*1000));
                         long max=Library.prefs(a).getInt("gifMinutes",5)*60000L;
                         if(finish<=begin||max>0&&finish-begin>max)throw new IOException(L.pick("选段为空或超过上限","Empty clip or exceeds the time limit"));
-                        tmp=File.createTempFile("clip-",".gif",a.getCacheDir());GifFile gif=null;
+                        tmp=PendingRecordings.create(a);GifFile gif=null;
                         try{int[] pixels=null;
                             for(long time=begin;time<finish;time+=100){if(stop.get()||a.isDestroyed())throw new IOException(L.pick("已取消","Cancelled"));
                                 Bitmap b=mjpeg!=null?mjpeg.frame(time):media.getFrameAtTime(time*1000,MediaMetadataRetriever.OPTION_CLOSEST);
@@ -181,7 +189,9 @@ final class MobileRecording {
                                     b.getPixels(pixels,0,b.getWidth(),0,0,b.getWidth(),b.getHeight());gif.frame(pixels,time-begin);}finally{b.recycle();}
                             }gif.finish(finish-begin);
                         }finally{if(gif!=null)gif.close();}
-                        if(stop.get())throw new IOException(L.pick("已取消","Cancelled"));publish(a,tmp,"gif");message=L.pick("GIF 已保存","GIF saved");
+                        if(stop.get())throw new IOException(L.pick("已取消","Cancelled"));
+                        File complete=tmp;tmp=null;
+                        message=PendingRecordings.complete(a,complete,"gif").message;
                     }catch(Exception|OutOfMemoryError e){message=L.pick("导出未完成：","Export incomplete: ")+e.getMessage();}
                     finally{if(tmp!=null)tmp.delete();}
                     String result=message;a.runOnUiThread(()->{if(!a.isDestroyed()){progress.dismiss();Library.toast(a,result);}});

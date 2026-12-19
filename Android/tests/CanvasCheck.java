@@ -33,9 +33,65 @@ public final class CanvasCheck extends Instrumentation {
         Bundle report=new Bundle();AtomicReference<Throwable> failure=new AtomicReference<>();
         runOnMainSync(()->{try{check();}catch(Throwable e){failure.set(e);}});
         if(failure.get()==null)runOnMainSync(()->{try{checkTextInk();}catch(Throwable e){failure.set(e);}});
-        if(failure.get()==null)try{checkRepeat();}catch(Throwable e){failure.set(e);}
-        report.putString("stream",failure.get()==null?"PASS: transparent text capture and editable restore, brush, mosaic, four edges, tap, hold, release, cancel and detach":"FAIL: "+android.util.Log.getStackTraceString(failure.get()));
+        if(failure.get()==null)try{checkRepeat();checkStorage();}catch(Throwable e){failure.set(e);}
+        report.putString("stream",failure.get()==null?"PASS: transparent text capture and editable restore, brush, mosaic, four edges, tap, hold, release, cancel, detach, failed export retry and import cleanup":"FAIL: "+android.util.Log.getStackTraceString(failure.get()));
         finish(failure.get()==null?Activity.RESULT_OK:Activity.RESULT_CANCELED,report);
+    }
+
+    // Test in a private subdirectory with isolated preferences, never a user's library.
+    private void checkStorage() throws Exception {
+        Context real = getTargetContext();
+        final java.io.File folder = new java.io.File(real.getCacheDir(), "test-store-"+java.util.UUID.randomUUID());
+        require(folder.mkdir(), "test storage");
+        Context scope = new ContextWrapper(real) {
+            @Override public java.io.File getFilesDir(){ return folder; }
+            @Override public SharedPreferences getSharedPreferences(String key,int mode) {
+                return super.getSharedPreferences("framecut-qa-"+key,mode);
+            }
+        };
+        ClassLoader loader=real.getClassLoader();
+        Class<?> pending=Class.forName("app.framecut.PendingRecordings",true,loader);
+        Class<?> storage=Class.forName("app.framecut.LibraryStorage",true,loader);
+        Class<?> library=Class.forName("app.framecut.Library",true,loader);
+        Class<?> item=Class.forName("app.framecut.Library$Item",true,loader);
+        SharedPreferences prefs=scope.getSharedPreferences("settings",0);
+        prefs.edit().putString("gifTree","content://app.framecut.invalid/tree/missing").putBoolean("autoFav",false).apply();
+        java.io.File f=(java.io.File)method(pending,"create",Context.class).invoke(null,scope);
+        byte[] sample=android.util.Base64.decode("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",0);
+        try(java.io.FileOutputStream out=new java.io.FileOutputStream(f)){out.write(sample);}
+        method(pending,"complete",Context.class,java.io.File.class,String.class).invoke(null,scope,f,"gif");
+        Method list=method(pending,"list",Context.class);
+        java.io.File[] kept=(java.io.File[])list.invoke(null,scope);
+        require(kept.length==1 && kept[0].length()==sample.length,"failed export retained intact");
+        Object result=method(pending,"write",Context.class,java.io.File.class,boolean.class).invoke(null,scope,kept[0],true);
+        Field uri=result.getClass().getDeclaredField("uri");uri.setAccessible(true);
+        android.net.Uri saved=(android.net.Uri)uri.get(result);
+        require(saved!=null && ((java.io.File[])list.invoke(null,scope)).length==0,"retry saved once");
+        try(java.io.InputStream in=scope.getContentResolver().openInputStream(saved)) {
+            for(byte b:sample)require(in.read()==(b&255),"retry byte mismatch");
+            require(in.read()==-1,"retry length");
+        } finally {scope.getContentResolver().delete(saved,null,null);}
+
+        java.io.File imports=new java.io.File(folder,"imports");
+        require(imports.mkdir(),"test imports");
+        java.io.File held=new java.io.File(imports,java.util.UUID.randomUUID()+".png");
+        java.io.File free=new java.io.File(imports,java.util.UUID.randomUUID()+".png");
+        java.io.File outside=new java.io.File(folder,java.util.UUID.randomUUID()+".png");
+        require(held.createNewFile() && free.createNewFile() && outside.createNewFile(),"test copies");
+        Constructor<?> ctor=item.getDeclaredConstructor(String.class,String.class,String.class);
+        ctor.setAccessible(true);
+        Object entry=ctor.newInstance("content://"+scope.getPackageName()+".images/imports/"+held.getName(),"sample","image/png");
+        method(library,"change",Context.class,item,boolean.class).invoke(null,scope,entry,true);
+        int removed=(int)method(storage,"removeUnreferenced",Context.class,java.util.List.class)
+                .invoke(null,scope,java.util.Arrays.asList(held,free,outside));
+        require(removed==1 && held.exists() && outside.exists() && !free.exists(),"cleanup must protect favorites and originals");
+        Method uses=method(storage,"uses",android.net.Uri.class,android.net.Uri.class);
+        android.net.Uri tree=android.net.Uri.parse("content://test.documents/tree/primary%3Aimage");
+        require((boolean)uses.invoke(null,tree,tree.buildUpon().appendPath("document").appendPath("primary:image/foo").build()),"child still uses grant");
+        require(!(boolean)uses.invoke(null,tree,android.net.Uri.parse("content://test.documents/tree/primary%3Aother")),"distinct grants");
+        scope.getSharedPreferences("favorites",0).edit().clear().apply();
+        prefs.edit().clear().apply();
+        held.delete(); outside.delete(); imports.delete(); kept[0].getParentFile().delete(); folder.delete();
     }
 
     private void checkTextInk()throws Exception{

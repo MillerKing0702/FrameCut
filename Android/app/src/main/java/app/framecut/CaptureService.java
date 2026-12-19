@@ -246,6 +246,10 @@ public final class CaptureService extends Service {
                     .createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null);
         }
         windows = overlayContext.getSystemService(WindowManager.class);
+        lastDisplay.set(screenBounds());
+        lastRotation = windows.getDefaultDisplay().getRotation();
+        lastDensity = density();
+        getSystemService(DisplayManager.class).registerDisplayListener(displayListener, main);
         IntentFilter displayState = new IntentFilter(Intent.ACTION_SCREEN_OFF);
         displayState.addAction(Intent.ACTION_SCREEN_ON);
         displayState.addAction(Intent.ACTION_USER_PRESENT);
@@ -442,6 +446,10 @@ public final class CaptureService extends Service {
             if(pins.isEmpty())performTool("snap");else showBubbleMenu();
         });
         button.setOnTouchListener(new BubbleDrag());
+        button.setOnApplyWindowInsetsListener((v, insets) -> {
+            if (!main.hasCallbacks(insetsChanged)) main.post(insetsChanged);
+            return v.onApplyWindowInsets(insets);
+        });
         bubbleDocked = false;
         bubbleParams = layout(1, 1, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 | WindowManager.LayoutParams.FLAG_SPLIT_TOUCH);
@@ -449,6 +457,7 @@ public final class CaptureService extends Service {
         try {
             windows.addView(button, bubbleParams);
             bubble = button;
+            scheduleDisplayCheck();
             updateBubbleImage();
             refreshBubbleLabel();
             scheduleBubbleDock();
@@ -475,7 +484,7 @@ public final class CaptureService extends Service {
         stopBubbleAnimation();
         bubbleDocked = dock;
         refreshBubbleLabel();
-        Rect workspace = overlayWorkspace();
+        Rect workspace = bubbleWorkspace();
         int fromX = bubbleArtX;
         int targetX = restingBubbleX(workspace);
         int y = bubbleParams.y;
@@ -551,7 +560,10 @@ public final class CaptureService extends Service {
         int left = Math.max(artX, workspace.left - margin);
         int right = Math.min(artX + size, workspace.right + margin);
         bubbleArtX = artX;
-        bubbleParams.x = left;
+        bubbleLeft = left;
+        boolean fromRight = !draggingBubble && artX + size/2 >= workspace.centerX();
+        bubbleParams.gravity = Gravity.TOP | (fromRight ? Gravity.RIGHT : Gravity.LEFT);
+        bubbleParams.x = fromRight ? Math.max(0, bubbleScreenWidth - right) : left;
         bubbleParams.y = y;
         bubbleParams.width = Math.max(1, right - left);
         bubbleParams.height = size;
@@ -560,15 +572,17 @@ public final class CaptureService extends Service {
     private void updateBubbleImage() {
         float scale = bubbleParams.height / (float) bubble.getDrawable().getIntrinsicHeight();
         bubbleMatrix.setScale(scale, scale);
-        bubbleMatrix.postTranslate(bubbleArtX - bubbleParams.x, 0);
+        bubbleMatrix.postTranslate(bubbleArtX - bubbleLeft, 0);
         bubble.setImageMatrix(bubbleMatrix);
     }
 
-    private void restoreBubblePosition() {
-        Rect workspace = overlayWorkspace();
+    private void restoreBubblePosition() { restoreBubblePosition(bubbleWorkspace()); }
+
+    private void restoreBubblePosition(Rect workspace) {
+        lastBubbleArea.set(workspace);
         Rect range = bubbleRange(workspace);
         SharedPreferences saved = positions();
-        int y = range.top + Math.round(range.height() * saved.getFloat("y", 0.54f));
+        int y = range.top + Math.round(range.height() * CropCanvas.clamp(saved.getFloat("y", 0.54f), 0f, 1f));
         placeBubble(restingBubbleX(workspace), y, workspace);
         if (bubble != null) {
             bubble.setAlpha(bubbleDocked ? DOCKED_ALPHA : 1f);
@@ -808,10 +822,10 @@ public final class CaptureService extends Service {
         });
         Rect area = overlayWorkspace();
         int gap = Ui.dp(context, 8);
-        int left = (int) CropCanvas.clamp(bubbleParams.x + bubbleParams.width / 2f - width / 2f,
+        int left = (int) CropCanvas.clamp(bubbleLeft + bubbleParams.width / 2f - width / 2f,
                 area.left, area.right - width);
         boolean above = bubbleParams.y - height - gap >= area.top;
-        bubbleMenu.showAsDropDown(bubble, left - bubbleParams.x, above ? -bubbleParams.height - height - gap : gap);
+        bubbleMenu.showAsDropDown(bubble, left - bubbleLeft, above ? -bubbleParams.height - height - gap : gap);
     }
 
     private void addMenuItem(LinearLayout menu, String label, Runnable action) {
@@ -1062,20 +1076,108 @@ public final class CaptureService extends Service {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
     }
 
+    // A right-aligned window stays attached to the right during the WM's first
+    // rotation pass, even before this process receives its new display metrics.
+    private int bubbleLeft, bubbleScreenWidth, lastRotation, lastDensity;
+    private final Rect lastDisplay = new Rect(), lastBubbleArea = new Rect();
+    private final Runnable settleDisplay = () -> refreshDisplay(false);
+    private final Runnable lateDisplay = () -> refreshDisplay(true);
+    private final Runnable insetsChanged = () -> refreshDisplay(false);
+    private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
+        public void onDisplayAdded(int id) {}
+        public void onDisplayRemoved(int id) {}
+        public void onDisplayChanged(int id) {
+            if (id == Display.DEFAULT_DISPLAY && running) {
+                refreshDisplay(false);
+                scheduleDisplayCheck();
+            }
+        }
+    };
+
+    private void scheduleDisplayCheck() {
+        main.removeCallbacks(settleDisplay);
+        main.removeCallbacks(lateDisplay);
+        main.postDelayed(settleDisplay, 100);
+        main.postDelayed(lateDisplay, 420);
+    }
+
+    private Rect bubbleWorkspace() {
+        Rect bounds = screenBounds();
+        bubbleScreenWidth = bounds.width();
+        int margin = Ui.dp(overlayContext, OVERLAY_MARGIN_DP);
+        WindowInsets actual = bubble == null ? null : bubble.getRootWindowInsets();
+        Insets bars = Insets.NONE, cut = Insets.NONE;
+        int keyboard = 0;
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsets metrics = windows.getCurrentWindowMetrics().getWindowInsets();
+            int status = WindowInsets.Type.statusBars(), nav = WindowInsets.Type.navigationBars();
+            WindowInsets visibility = actual == null ? metrics : actual;
+            int types = (visibility.isVisible(status) ? status : 0) | (visibility.isVisible(nav) ? nav : 0);
+            if (types != 0) bars = metrics.getInsetsIgnoringVisibility(types);
+            cut = metrics.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout());
+            keyboard = metrics.getInsets(WindowInsets.Type.ime()).bottom;
+        } else if (actual != null) {
+            bars = actual.getSystemWindowInsets();
+            android.view.DisplayCutout hole = actual.getDisplayCutout();
+            if (hole != null) cut = Insets.of(hole.getSafeInsetLeft(), hole.getSafeInsetTop(),
+                    hole.getSafeInsetRight(), hole.getSafeInsetBottom());
+        }
+        int l = Math.max(bars.left, cut.left) + margin, t = Math.max(bars.top, cut.top) + margin;
+        int r = bounds.width() - Math.max(bars.right, cut.right) - margin;
+        int b = bounds.height() - Math.max(keyboard, Math.max(bars.bottom, cut.bottom)) - margin;
+        return new Rect(l, t, Math.max(l+1, r), Math.max(t+1, b));
+    }
+
+    private void refreshDisplay(boolean settled) {
+        if (!running || windows == null) return;
+        Rect bounds = screenBounds();
+        int rotation = windows.getDefaultDisplay().getRotation();
+        boolean rotated = rotation != lastRotation || !bounds.equals(lastDisplay);
+        boolean resized = rotated || density() != lastDensity;
+        if (resized) {
+            lastDisplay.set(bounds);
+            lastRotation = rotation;
+            lastDensity = density();
+            if (draggingBubble && bubble != null) {
+                draggingBubble = false;
+                bubble.setPressed(false);
+                bubble.setOnTouchListener(new BubbleDrag());
+            }
+            dismissMenu();
+            if (rotated) {
+                closeShelf();
+                stopRegion();
+                if (editor != null) closeEditor();
+            } else fitShelf();
+        }
+        if (resized || settled) {
+            for (PinWindow pin : pins) pin.fitWorkspace();
+            if (textNote != null) textNote.fit();
+            if (shelf != null) fitShelf();
+        }
+        if (bubble == null || draggingBubble || screenBlocked) return;
+        Rect area = bubbleWorkspace();
+        if (!resized && area.equals(lastBubbleArea)) return;
+        stopBubbleAnimation();
+        restoreBubblePosition(area);
+        scheduleBubbleDock();
+    }
+
     @Override public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
-        dismissMenu();closeShelf();stopRegion();if(editor!=null)closeEditor();
-        for (PinWindow pin : pins) pin.fitWorkspace();
-        if(textNote!=null)textNote.fit();
-        if (bubble == null || draggingBubble) return;
-        stopBubbleAnimation();
-        restoreBubblePosition();
+        // Night mode, font scale and other non-geometric changes must not stop a recording.
+        refreshDisplay(false);
+        if (running) scheduleDisplayCheck();
     }
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
     @Override
     public void onDestroy() {
+        getSystemService(DisplayManager.class).unregisterDisplayListener(displayListener);
+        main.removeCallbacks(settleDisplay);
+        main.removeCallbacks(lateDisplay);
+        main.removeCallbacks(insetsChanged);
         running = false;Library.prefs(this).unregisterOnSharedPreferenceChangeListener(settingChange);closeShelf();stopRegion();
         if(textNote!=null){textNote.close(false);textNote=null;}
         main.removeCallbacks(resumeScreen);
@@ -1114,7 +1216,7 @@ public final class CaptureService extends Service {
                     downY = event.getRawY();
                     startX = bubbleArtX;
                     startY = bubbleParams.y;
-                    workspace = overlayWorkspace();
+                    workspace = bubbleWorkspace();
                     range = bubbleRange(workspace);
                     dragged = false;
                     draggingBubble = true;
@@ -1148,14 +1250,15 @@ public final class CaptureService extends Service {
             pointer = MotionEvent.INVALID_POINTER_ID;
             draggingBubble = false;
             view.setPressed(false);
-            workspace = overlayWorkspace();
+            workspace = bubbleWorkspace();
             range = bubbleRange(workspace);
             move(view, event.getRawX(index), event.getRawY(index));
             if (dragged) {
                 positions().edit()
-                        .putFloat("x", (bubbleParams.x - range.left) / (float) Math.max(1, range.width()))
+                        .putFloat("x", (bubbleLeft - range.left) / (float) Math.max(1, range.width()))
                         .putFloat("y", (bubbleParams.y - range.top) / (float) Math.max(1, range.height()))
                         .apply();
+                if (!Library.prefs(CaptureService.this).getBoolean("tuck", true)) restoreBubblePosition();
             } else if (allowClick) {
                 if(event.getEventTime()-event.getDownTime()>=ViewConfiguration.getLongPressTimeout()){
                     if(shelfEnabled())openShelf();else showBubbleMenu();

@@ -32,13 +32,14 @@ public final class MobileSettings extends Activity {
         }
         heading(L.pick("截图与标注","Capture and markup"));toggle(L.pick("轻点识别有边框的区域","Tap to detect bordered regions"),"smartTap",true,false);toggle(L.pick("选区边角放大镜","Magnify selection edges"),"lens",true,false);toggle(L.pick("画圈停顿后规整为椭圆","Smooth held loops into ellipses"),"circles",false,false);
         number(L.pick("历史保存上限","History limit"),"history_limit",100,1,1000,L.pick(" 张"," images"));
+        action(L.pick("清理未收藏的导入副本","Clean up unused import copies"), () -> LibraryStorage.cleanup(this));
         heading(L.pick("录屏与 GIF","Video and GIF"));toggle(L.pick("录制完成后自动加入收藏夹","Favorite finished recordings"),"autoFav",true,false);
         number(L.pick("录屏上限（0 不限时）","Video limit (0 = unlimited)"),"videoMinutes",30,0,10080,L.pick(" 分钟"," min"));number(L.pick("GIF 上限（0 不限时）","GIF limit (0 = unlimited)"),"gifMinutes",5,0,10080,L.pick(" 分钟"," min"));
-        for(int i=0;i<3;i++){final int kind=i;String key=new String[]{"photoTree","videoTree","gifTree"}[i];
+        for(int i=0;i<3;i++){final int kind=i;String key=LibraryStorage.DESTINATIONS[i];
             String name=new String[]{L.pick("截图","Capture"),L.pick("录屏","Video"),"GIF"}[i];String str=p.getString(key,"");
             action(name+L.pick("目录 · "," folder · ")+(str.isEmpty()?L.pick("系统相册","System album"):Uri.parse(str).getLastPathSegment()),()->{
                 new android.app.AlertDialog.Builder(this).setTitle(name+L.pick("保存目录"," folder")).setItems(new String[]{L.pick("选择文件夹","Choose folder"),L.pick("恢复默认","Reset to default")},(d,n)->{
-                    if(n==1){p.edit().remove(key).apply();show();}
+                    if(n==1){LibraryStorage.destination(this,key,null);show();}
                     else startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),400+kind);
                 }).show();
             });
@@ -65,7 +66,7 @@ public final class MobileSettings extends Activity {
     @Override protected void onActivityResult(int r,int result,Intent i){super.onActivityResult(r,result,i);
         if(r<400||r>402||result!=RESULT_OK||i==null||i.getData()==null)return;
         Uri u=i.getData();try{getContentResolver().takePersistableUriPermission(u,Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            p.edit().putString(new String[]{"photoTree","videoTree","gifTree"}[r-400],u.toString()).apply();show();}
+            LibraryStorage.destination(this,LibraryStorage.DESTINATIONS[r-400],u);show();}
         catch(SecurityException e){Library.toast(this,L.pick("文件夹未授予长期写入权限","Persistent write access was not granted"));}
     }
 }

@@ -3,67 +3,162 @@ package app.framecut;
 import java.io.*;
 import java.util.Arrays;
 
-/** Streaming GIF89a, a fixed 256-color RGB palette and bounded LZW dictionary. */
+/** GIF89a with per-rectangle palettes, transparent holes and a bounded LZW dictionary. */
 final class GifFile implements Closeable {
-    private final RandomAccessFile out;
-    private final int w,h;
-    private final byte[] old,indices,block=new byte[255];
-    private final int[] keys=new int[8192],codes=new int[8192];
-    private int used,bits,bitCount;
-    private long delayPos=-1,startCs;
-    GifFile(File f,int w,int h)throws IOException{
-        if(w<1||h<1||w>65535||h>65535)throw new IOException(L.pick("GIF 尺寸不受支持","Unsupported GIF dimensions"));
-        this.w=w;this.h=h;old=new byte[Math.multiplyExact(w,h)];indices=new byte[old.length];
-        out=new RandomAccessFile(f,"rw");out.setLength(0);out.writeBytes("GIF89a");word(w);word(h);out.write(0xf7);word(0);
-        for(int i=0;i<256;i++){out.write((i>>5)*255/7);out.write(((i>>2)&7)*255/7);out.write((i&3)*255/3);}
-        out.write(new byte[]{0x21,(byte)0xff,11});out.writeBytes("NETSCAPE2.0");out.write(new byte[]{3,1,0,0,0});
-    }
-    private void word(int n)throws IOException{out.write(n);out.write(n>>8);}
-    private void header(int l,int t,int width,int height)throws IOException{
-        out.write(new byte[]{0x21,(byte)0xf9,4,4});delayPos=out.getFilePointer();word(1);word(0);
-        out.write(0x2c);word(l);word(t);word(width);word(height);out.write(0);out.write(8);
-    }
-    void hold(long millis)throws IOException{
-        long cs=(millis+5)/10;
-        if(delayPos<0||cs-startCs<500)return;
-        delay(cs);header(0,0,1,1);startCs=cs;bits=bitCount=used=0;
-        code(256,9);code(old[0]&255,9);code(257,9);
-        if(bitCount>0)put(bits);flushBlock();out.write(0);
-    }
-    private void delay(long cs)throws IOException{
-        if(delayPos<0)return;long pos=out.getFilePointer();out.seek(delayPos);word((int)Math.max(1,Math.min(65535,cs-startCs)));out.seek(pos);
-    }
-    void frame(int[] argb,long millis)throws IOException{
-        long cs=(millis+5)/10;
-        int l=w,t=h,r=-1,b=-1;
-        for(int y=0,p=0;y<h;y++)for(int x=0;x<w;x++,p++){
-            int c=argb[p];byte n=(byte)(((c>>16)&0xe0)|((c>>11)&0x1c)|((c>>6)&3));indices[p]=n;
-            if(n!=old[p]){l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=y;}
+    private final RandomAccessFile file;
+    private final BufferedOutputStream out;
+    private final GifPixels frame;
+    private final int w;
+    private final int[] keys = new int[8192], codes = new int[8192];
+    private final byte[] block = new byte[256];
+    private int used, bits, bitCount;
+    private long delayPos = -1, startCs;
+
+    GifFile(File f, int w, int h) throws IOException {
+        if (w < 1 || h < 1 || w > 65535 || h > 65535)
+            throw new IOException(L.pick("GIF 尺寸不受支持", "Unsupported GIF dimensions"));
+        this.w = w;
+        frame = new GifPixels(w, h);
+        file = new RandomAccessFile(f, "rw");
+        out = new BufferedOutputStream(new OutputStream() {
+            public void write(int b) throws IOException { file.write(b); }
+            public void write(byte[] b, int offset, int n) throws IOException { file.write(b, offset, n); }
+        }, 32768);
+        try {
+            file.setLength(0);
+            file.writeBytes("GIF89a");
+            word(w); word(h);
+            out.write(new byte[]{(byte)0xf0,0,0,0,0,0,-1,-1,-1,0x21,-1,11});
+            out.write("NETSCAPE2.0".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            out.write(new byte[]{3,1,0,0,0});
+        } catch (IOException e) {
+            file.close();
+            throw e;
         }
-        if(delayPos<0){l=t=0;r=w-1;b=h-1;cs=0;}
-        else if(r<l){if(cs-startCs<500)return;l=t=r=b=0;}
-        delay(cs);header(l,t,r-l+1,b-t+1);startCs=cs;
-        Arrays.fill(keys,-1);int next=258,width=9,prefix=-1;bits=bitCount=used=0;code(256,width);
-        for(int y=t;y<=b;y++)for(int x=l;x<=r;x++){
-            int p=y*w+x,k=indices[p]&255;old[p]=indices[p];
-            if(prefix<0){prefix=k;continue;}
-            int key=(prefix<<8)|k,slot=((key*0x9e3779b9)>>>19)&8191;
-            while(keys[slot]!=-1&&keys[slot]!=key)slot=(slot+1)&8191;
-            if(keys[slot]==key){prefix=codes[slot];continue;}
-            code(prefix,width);
-            if(next==(1<<width)&&width<12)width++;
-            if(next<4096){keys[slot]=key;codes[slot]=next++;}
-            else{code(256,width);Arrays.fill(keys,-1);next=258;width=9;}
-            prefix=k;
+    }
+
+    private void word(int n) throws IOException { out.write(n); out.write(n >> 8); }
+
+    private void control(long cs, boolean transparent) throws IOException {
+        out.flush();
+        long pos = file.getFilePointer();
+        if (delayPos >= 0) {
+            file.seek(delayPos);
+            file.writeShort(Short.reverseBytes((short)Math.max(1, cs-startCs)));
+            file.seek(pos);
         }
-        code(prefix,width);if(next==(1<<width)&&width<12)width++;code(257,width);
-        if(bitCount>0)put(bits);flushBlock();out.write(0);
+        delayPos = pos + 4;
+        startCs = cs;
+        out.write(0x21); out.write(0xf9); out.write(4); out.write(transparent ? 5 : 4);
+        word(1); word(0);
+        out.write(0x2c);
     }
-    private void code(int value,int width)throws IOException{
-        bits|=value<<bitCount;bitCount+=width;while(bitCount>=8){put(bits);bits>>>=8;bitCount-=8;}
+
+    private void extend(long cs) throws IOException {
+        while (delayPos >= 0 && cs-startCs > 65535) placeholder(startCs+65535);
     }
-    private void put(int value)throws IOException{block[used++]=(byte)value;if(used==255)flushBlock();}
-    private void flushBlock()throws IOException{if(used>0){out.write(used);out.write(block,0,used);used=0;}}
-    void finish(long ms)throws IOException{delay((ms+5)/10);out.write(0x3b);}
-    public void close()throws IOException{out.close();}
+
+    private void placeholder(long cs) throws IOException {
+        control(cs, true);
+        word(0); word(0); word(1); word(1);
+        out.write(new byte[]{0,2,2,0x44,1,0});
+    }
+
+    void hold(long millis) throws IOException {
+        long cs = (millis+5)/10;
+        extend(cs);
+        if (delayPos >= 0 && cs-startCs >= 500) placeholder(cs);
+    }
+
+    void frame(int[] pixels, long millis) throws IOException {
+        if (!frame.update(pixels)) { hold(millis); return; }
+        long cs = delayPos < 0 ? 0 : (millis+5)/10;
+        extend(cs);
+        control(cs, frame.transparent);
+        word(frame.left); word(frame.top);
+        word(frame.right-frame.left); word(frame.bottom-frame.top);
+        out.write(0x80 | (frame.depth-1));
+        for (int i = 0; i < (1 << frame.depth); i++) {
+            int c = frame.palette[i];
+            out.write(c >> 16); out.write(c >> 8); out.write(c);
+        }
+        int depth = Math.max(2, frame.depth);
+        out.write(depth);
+        compress(depth);
+    }
+
+    private void compress(int depth) throws IOException {
+        int clear = 1 << depth, next = clear + 2, width = depth + 1;
+        int prefix = -1;
+        bits = bitCount = used = 0;
+        Arrays.fill(keys, -1);
+        code(clear, width);
+        for (int y = frame.top; y < frame.bottom; y++) {
+            int end = y*w + frame.right;
+            for (int p = y*w + frame.left; p < end; p++) {
+                int k = frame.indices[p] & 255;
+                if (prefix < 0) { prefix = k; continue; }
+                int key = (prefix << 8) | k;
+                int slot = (key * 0x9e3779b9) >>> 19;
+                while (keys[slot] != -1 && keys[slot] != key) slot = (slot + 1) & 8191;
+                if (keys[slot] == key) { prefix = codes[slot]; continue; }
+                code(prefix, width);
+                if (next == (1 << width) && width < 12) width++;
+                if (next < 4096) {
+                    keys[slot] = key;
+                    codes[slot] = next++;
+                } else {
+                    code(clear, width);
+                    Arrays.fill(keys, -1);
+                    next = clear + 2;
+                    width = depth + 1;
+                }
+                prefix = k;
+            }
+        }
+        code(prefix, width);
+        if (next == (1 << width) && width < 12) width++;
+        code(clear + 1, width);
+        if (bitCount > 0) put(bits);
+        flushBlock();
+        out.write(0);
+    }
+
+    private void code(int value, int width) throws IOException {
+        bits |= value << bitCount;
+        bitCount += width;
+        while (bitCount >= 8) {
+            put(bits);
+            bits >>>= 8;
+            bitCount -= 8;
+        }
+    }
+
+    private void put(int value) throws IOException {
+        block[++used] = (byte)value;
+        if (used == 255) flushBlock();
+    }
+
+    private void flushBlock() throws IOException {
+        if (used == 0) return;
+        block[0] = (byte)used;
+        out.write(block, 0, used+1);
+        used = 0;
+    }
+
+    void finish(long ms) throws IOException {
+        long cs = (ms+5)/10;
+        extend(cs);
+        out.write(0x3b);
+        out.flush();
+        if (delayPos >= 0) {
+            file.seek(delayPos);
+            file.writeShort(Short.reverseBytes((short)Math.max(1, cs-startCs)));
+            file.seek(file.length());
+        }
+    }
+
+    public void close() throws IOException {
+        try { out.close(); } finally { file.close(); }
+    }
 }
